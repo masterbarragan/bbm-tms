@@ -1,0 +1,51 @@
+# The jobs only call the commands listed in CLAUDE.md, so another CI service can
+# run the same ones.
+stages: [check]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+backend:
+  stage: check
+  image: ghcr.io/astral-sh/uv:python3.15-trixie-slim
+  services:
+    - name: postgres:17
+      alias: postgres
+  variables:
+    # A throwaway database that only this job can reach.
+    POSTGRES_USER: tms
+    POSTGRES_PASSWORD: ci
+    TEST_DATABASE_URL: postgresql://tms:ci@postgres:5432/bbm_tms_test
+    UV_LINK_MODE: copy
+    UV_CACHE_DIR: $CI_PROJECT_DIR/.uv-cache
+  cache:
+    key:
+      files: [backend/uv.lock]
+    paths: [.uv-cache]
+  script:
+    - cd backend
+    - uv sync --locked
+    - uv run ruff check .
+    - uv run ruff format --check .
+    - uv run mypy
+    - uv run pytest
+
+frontend:
+  stage: check
+  image: node:24-slim
+  variables:
+    # The build needs an address. This job does not publish what it builds.
+    VITE_API_URL: https://api.example.com
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+    paths: [.npm]
+  script:
+    - cd frontend
+    - npm ci --cache ../.npm
+    - npm run lint
+    - npm run typecheck
+    - npm test
+    - npm run build

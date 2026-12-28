@@ -1,0 +1,115 @@
+# BBM TMS
+
+A test management system to replace Zephyr/Qase, on free-tier hosting.
+
+- Architecture, stack and guardrails: @claude_code_implementation_guide_for_tms.md
+- Feature slices, their status and open points: `docs/slices.md`
+- Slice specs: `docs/specs/`
+- User acceptance tests and their results: `docs/uat/`
+
+Where the two disagree on build order, `docs/slices.md` wins. The stack in the guide is locked: ask the user before replacing any part of it or adding a paid service.
+
+## How work is done
+
+Work is cut into whole features. A slice is finished when a user can use it in the UI, not when a layer is complete. Never build a layer ahead for later slices: no tables, endpoints or components the current slice does not use.
+
+The user approves the work at three gates. Stop at each one and wait. Agents, tests and earlier approvals never count as the user's approval.
+
+| Command | What it does | Stops at |
+|---|---|---|
+| `/spec <id>` | Writes the slice's spec in `docs/specs/` | Gate 1: the user approves the spec |
+| `/build <id>` | Builds, reviews and verifies the slice, then runs UAT | Gate 2: the user tries the app |
+| `/revise <id> <feedback>` | Applies feedback and tests again | Gate 2 again |
+| `/approve <id>` | Records the user's acceptance and commits | Gate 3: the user confirms the commit |
+| `/status` | Shows every slice and what is waiting | |
+| `/run-app` | Starts the app | |
+| `/seed-db` | Adds sample data to the local database | |
+| `/clear-db` | Deletes all local data except the superadmin | Asks before deleting |
+
+| Agent | Role |
+|---|---|
+| `slice-builder` | Builds the whole slice and fixes findings |
+| `slice-reviewer` | Reviews the code, changes nothing |
+| `slice-verifier` | Checks the acceptance criteria in the running app |
+| `uat-tester` | Writes and runs the acceptance tests as a user |
+
+One builder owns a slice from database to UI. Do not split a slice by layer between agents. Slices that run at the same time each get their own git worktree and branch.
+
+## Code rules
+
+- Business rules live in backend services. API routes and MCP tools are thin and call the same service.
+- Every query on project data is filtered by `project_id`, and the role check happens on the server.
+- Every mutation writes to `audit_logs` in the same transaction.
+- Group code by feature inside `backend/`, `frontend/` and `sdk/`, so parallel slices rarely touch the same files.
+- Tests run against real PostgreSQL, not SQLite: search, JSONB and generated columns depend on it.
+- Secrets come from environment variables. Commit `.env.example`, never `.env`.
+
+## Commands
+
+Needs uv, Node 22 or newer and Docker. They work in Git Bash and in PowerShell. Each block starts at the repo root.
+
+First time in a checkout:
+
+```sh
+uv run --no-project scripts/init_env.py   # writes .env with generated secrets
+docker compose up -d --wait               # PostgreSQL 17 in bbm-tms-db, port 55432
+cd backend
+uv sync
+uv run alembic upgrade head
+uv run python -m tms create-superadmin    # uses SUPERADMIN_* from .env
+cd ../frontend
+npm ci
+```
+
+Run it, in two terminals. Sign in at http://localhost:5173 with SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD from `.env`:
+
+```sh
+cd backend
+uv run python -m tms serve --reload       # API and /mcp on port 8000
+```
+
+```sh
+cd frontend
+npm run dev                               # UI on port 5173
+```
+
+Fill or empty the local database. Both refuse a database that is not on this machine:
+
+```sh
+cd backend
+uv run python -m tms seed                 # adds missing sample data, safe to repeat
+uv run python -m tms clear                # deletes everything but the superadmin, asks for the name first
+```
+
+Check it. `.gitlab-ci.yml` runs the same commands:
+
+```sh
+cd backend
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest                             # makes its own <database>_test
+cd ../frontend
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+In a worktree, share the one database container but not the database or the ports. Replace the first two commands with the ones below, then go on from `cd backend`:
+
+```sh
+uv run --no-project scripts/init_env.py --from <main checkout>/.env --name s03 --offset 3
+uv run --directory backend python -m tms create-db
+```
+
+## Adding a feature
+
+- **Backend:** a package in `backend/tms/features/` with `models.py`, `routes.py` (`router`) and `mcp.py` (`register`). They are found by name, with nothing to register.
+- **Service calls:** start with `open_project(session, principal, project_id, needed_role)` from `tms/access.py`, and call `audit.record` for each change. Services flush and never commit: the API route or `mcp_call` owns the transaction.
+- **Migration:** one file, revision id `s02` and so on. When two slices land in parallel, the second one points its `down_revision` at the first before it merges.
+- **Frontend:** a folder in `frontend/src/features/` whose `feature.tsx` exports routes and menu items. Start project query keys with `projectKey(project, ...)`. Use `<Form>` instead of `<form>`, and return `mutateAsync(...)` from its `onSubmit`, so a double click sends one request. Put `required`, `type` and `pattern` on `TextField` and `SelectField`: `<Form>` checks them and shows the message under the field. After a change, call `useUpdateList` from `onSuccess` and never await a reload.
+- **Project routes with a body:** add a valid body to `BODIES` in `backend/tests/test_platform.py`. The test there calls every `{project_id}` route as an outsider.
+- **Roles:** when a feature gives a role new rights, update `ROLE_ABILITIES` in `frontend/src/lib/roles.ts`. It explains the roles wherever one is chosen, for members and tokens alike.
+- **Sample data:** add some for the feature to `seed` in `backend/tms/sample_data.py`, through the services. `clear` covers new tables by itself.
+- **Request bodies** are limited to `MAX_BODY_BYTES` for every route.

@@ -1,0 +1,167 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import select, text
+from sqlalchemy.engine import URL, make_url
+
+from tms.access import Role
+from tms.core.audit import AuditLog
+from tms.core.config import REPO_ROOT, Settings, psycopg_url
+from tms.core.db import Base, Database, create_database
+from tms.features.accounts.models import User
+from tms.features.projects.models import Project, ProjectMember
+from tms.main import create_app
+from tms.passwords import hash_password
+
+BACKEND = Path(__file__).resolve().parent.parent
+PASSWORD = "correct horse battery"
+PASSWORD_HASH = hash_password(PASSWORD)
+
+
+def alembic_config(url: str) -> Config:
+    config = Config(BACKEND / "alembic.ini")
+    config.attributes["url"] = url
+    return config
+
+
+class DatabaseSettings(BaseSettings):
+    """Both URLs, from the environment or .env. CI sets only the one for tests."""
+
+    model_config = SettingsConfigDict(
+        env_file=REPO_ROOT / ".env", env_ignore_empty=True, extra="ignore"
+    )
+
+    database_url: str | None = None
+    test_database_url: str | None = None
+
+
+def database_name(url: URL) -> str:
+    """The database a connection really opens: `?dbname=` wins over the path."""
+    return str(url.query.get("dbname") or url.database or url.username or "")
+
+
+def database_url(suffix: str) -> str:
+    """The tests drop and recreate this database, so be strict about which one."""
+    settings = DatabaseSettings()
+    development = make_url(psycopg_url(settings.database_url)) if settings.database_url else None
+    if settings.test_database_url:
+        base = make_url(psycopg_url(settings.test_database_url))
+        if "dbname" in base.query or not (base.database or "").endswith("_test"):
+            raise RuntimeError("TEST_DATABASE_URL must name a database that ends in _test")
+    elif development:
+        base = development.difference_update_query(["dbname"])
+        base = base.set(database=f"{database_name(development)}_test")
+    else:
+        raise RuntimeError("Set DATABASE_URL or TEST_DATABASE_URL")
+    name = f"{base.database}{suffix}"
+    # Compare names only. One server can be written in many ways, so the same
+    # name counts as the same database wherever it seems to be.
+    if development and name == database_name(development):
+        raise RuntimeError("The tests would drop the database in DATABASE_URL")
+    if len(name.encode()) > 63:
+        raise RuntimeError("PostgreSQL would cut this test database name short")
+    return base.set(database=name).render_as_string(hide_password=False)
+
+
+def make_settings(**changes: object) -> Settings:
+    values: dict[str, object] = {
+        "database_url": database_url(""),
+        "auth_secret": "test-secret-that-is-long-enough-for-hs256",
+        "cors_origins": ["http://localhost:5173"],
+        "pages_hostname": "bbm-tms.pages.dev",
+        "max_body_bytes": 64 * 1024,
+        "access_token_minutes": 60,
+    }
+    return Settings.model_validate(values | changes)
+
+
+@pytest.fixture(scope="session")
+def settings() -> Settings:
+    settings = make_settings()
+    create_database(settings.database_url, replace=True)
+    command.upgrade(alembic_config(settings.database_url), "head")
+    return settings
+
+
+@pytest.fixture(scope="session")
+def app(settings: Settings) -> FastAPI:
+    return create_app(settings)
+
+
+@pytest.fixture(scope="session")
+def running_client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app, raise_server_exceptions=False) as client:
+        yield client
+
+
+@pytest.fixture
+def database(app: FastAPI) -> Database:
+    """A clean database for each test."""
+    database: Database = app.state.database
+    tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    with database.engine.begin() as connection:
+        connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    return database
+
+
+@pytest.fixture
+def client(running_client: TestClient, database: Database) -> TestClient:
+    return running_client
+
+
+@dataclass
+class World:
+    """Builds test data directly, so a test only calls the API it is about."""
+
+    client: TestClient
+    database: Database
+
+    def user(self, name: str, *, superadmin: bool = False) -> int:
+        with self.database.transaction() as session:
+            user = User(
+                email=f"{name}@example.com",
+                name=name.title(),
+                password_hash=PASSWORD_HASH,
+                is_superadmin=superadmin,
+            )
+            session.add(user)
+            session.flush()
+            return user.id
+
+    def project(self, slug: str, **members: Role) -> int:
+        """Create a project. Members are created too, unless they exist already."""
+        with self.database.transaction() as session:
+            project = Project(name=slug.title(), slug=slug)
+            session.add(project)
+            session.flush()
+            project_id = project.id
+        for name, role in members.items():
+            with self.database.transaction() as session:
+                user_id = session.scalar(select(User.id).where(User.email == f"{name}@example.com"))
+            user_id = user_id or self.user(name)
+            with self.database.transaction() as session:
+                session.add(ProjectMember(project_id=project_id, user_id=user_id, role=role.value))
+        return project_id
+
+    def login(self, name: str) -> dict[str, str]:
+        response = self.client.post(
+            "/api/v1/auth/login", json={"email": f"{name}@example.com", "password": PASSWORD}
+        )
+        assert response.status_code == 200, response.text
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    def audit(self) -> list[AuditLog]:
+        with self.database.transaction() as session:
+            return list(session.scalars(select(AuditLog).order_by(AuditLog.id)))
+
+
+@pytest.fixture
+def world(client: TestClient, database: Database) -> World:
+    return World(client, database)
