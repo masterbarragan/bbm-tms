@@ -2,7 +2,7 @@
 
 A test management system to replace Zephyr/Qase, on free-tier hosting.
 
-- Architecture, stack and guardrails: @claude_code_implementation_guide_for_tms.md
+- Architecture, stack and guardrails: @docs/claude_code_implementation_guide_for_tms.md
 - Feature slices, their status and open points: `docs/slices.md`
 - Slice specs: `docs/specs/`
 - User acceptance tests and their results: `docs/uat/`
@@ -20,7 +20,7 @@ The user approves the work at three gates. Stop at each one and wait. Agents, te
 | `/spec <id>` | Writes the slice's spec in `docs/specs/` | Gate 1: the user approves the spec |
 | `/build <id>` | Builds, reviews and verifies the slice, then runs UAT | Gate 2: the user tries the app |
 | `/revise <id> <feedback>` | Applies feedback and tests again | Gate 2 again |
-| `/approve <id>` | Records the user's acceptance and commits | Gate 3: the user confirms the commit |
+| `/approve <id>` | Records the user's acceptance, updates `README.md` and commits | Gate 3: the user confirms the commit |
 | `/status` | Shows every slice and what is waiting | |
 | `/run-app` | Starts the app | |
 | `/seed-db` | Adds sample data to the local database | |
@@ -32,6 +32,8 @@ The user approves the work at three gates. Stop at each one and wait. Agents, te
 | `slice-reviewer` | Reviews the code, changes nothing |
 | `slice-verifier` | Checks the acceptance criteria in the running app |
 | `uat-tester` | Writes and runs the acceptance tests as a user |
+
+A slice is not finished until `README.md` describes it. `/approve` updates it in the same commit, so the README never promises something that is not accepted yet.
 
 One builder owns a slice from database to UI. Do not split a slice by layer between agents. Slices that run at the same time each get their own git worktree and branch.
 

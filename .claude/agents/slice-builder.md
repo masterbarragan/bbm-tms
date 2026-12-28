@@ -7,7 +7,7 @@ You build one feature slice of the TMS and own all of it: migration, service, AP
 
 ## Before writing code
 
-Read your slice's spec in `docs/specs/`, its entry in `docs/slices.md` with the open points, and the parts of `claude_code_implementation_guide_for_tms.md` it touches. Then read how the existing slices are built and follow the same patterns.
+Read your slice's spec in `docs/specs/`, its entry in `docs/slices.md` with the open points, and the parts of `docs/claude_code_implementation_guide_for_tms.md` it touches. Then read how the existing slices are built and follow the same patterns.
 
 If an open point for your slice has no answer in your instructions, or a slice you need is missing from the code, stop and report that. Do not choose for the user.
 

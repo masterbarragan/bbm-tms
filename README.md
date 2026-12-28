@@ -1,0 +1,119 @@
+# BBM TMS
+
+[![CI](https://github.com/masterbarragan/bbm-tms/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/masterbarragan/bbm-tms/actions/workflows/ci.yml)
+
+A test management system for manual and automated testing, meant to replace Zephyr or Qase and to run on free hosting plans.
+
+> **Early development.** You can sign in and manage users, projects, members and API tokens. Test cases come next. It is not ready for a public deployment.
+
+## What works today
+
+- **Accounts:** email and password sign-in. A superadmin creates the users.
+- **Projects:** each project's data is only visible to its members.
+- **Roles:** viewer, QA engineer, QA lead and admin, set per project.
+- **API tokens:** for pipelines and AI agents. Each one works in a single project, is shown once and can be revoked.
+- **Audit log:** every change is recorded with who made it.
+- **MCP server:** AI agents can connect with a project token. It has no tools yet.
+
+Planned: test cases with versions, tags and search, shared steps, reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
+
+## Run it on your computer
+
+You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22 or newer and [Docker](https://www.docker.com/). The commands work in PowerShell and in Git Bash.
+
+**1. Set it up once.** Start in the project folder:
+
+```sh
+uv run --no-project scripts/init_env.py
+docker compose up -d --wait
+cd backend
+uv sync
+uv run alembic upgrade head
+uv run python -m tms create-superadmin
+cd ../frontend
+npm ci
+```
+
+The first command writes a `.env` file with generated passwords. Git ignores that file; never commit it.
+
+**2. Start the API,** from the project folder:
+
+```sh
+cd backend
+uv run python -m tms serve --reload
+```
+
+**3. Start the app** in a second terminal, also from the project folder:
+
+```sh
+cd frontend
+npm run dev
+```
+
+**4. Sign in** at http://localhost:5173 with `SUPERADMIN_EMAIL` and `SUPERADMIN_PASSWORD` from `.env`.
+
+After a restart of your computer, run `docker compose up -d --wait` before steps 2 and 3.
+
+| Address | What it is |
+|---|---|
+| http://localhost:5173 | The app |
+| http://localhost:8000/api/v1/docs | API reference, where you can try each call |
+| http://localhost:8000/health | Health check |
+| http://localhost:8000/mcp | MCP server (Streamable HTTP). Send a project token as `Authorization: Bearer <token>` |
+
+### Sample data
+
+Run these in `backend`. They refuse to touch a database on another machine.
+
+```sh
+uv run python -m tms seed     # adds sample users, projects and tokens
+uv run python -m tms clear    # deletes everything except the superadmin
+```
+
+`clear` cannot be undone. It asks you to type the name of the database first.
+
+## Run the checks
+
+The database must be running. The tests use their own database, not the one with your data.
+
+```sh
+cd backend
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+```sh
+cd frontend
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+GitHub Actions runs the same checks on every pull request and every push to `main`.
+
+## How it is built
+
+| Part | Technology | Planned hosting |
+|---|---|---|
+| App | React, Vite, TanStack Query, TypeScript | Cloudflare Pages |
+| API and MCP server | Python, FastAPI, SQLAlchemy, Alembic | Render |
+| Database | PostgreSQL 17 | Neon |
+| Evidence files (planned) | S3-compatible storage | Cloudflare R2 |
+
+```text
+backend/    API, MCP server, database migrations and tests
+frontend/   Web app and its tests
+scripts/    Writes the local .env
+docs/       Slice plan, specs and acceptance tests
+.claude/    Claude Code agents and commands for this project
+```
+
+## Documentation
+
+- [Slice plan](docs/slices.md): features, their order and status, and what is missing before a public deployment
+- [Implementation guide](docs/claude_code_implementation_guide_for_tms.md): architecture and guardrails
+- [CLAUDE.md](CLAUDE.md): how work is done here, code rules and how to add a feature
+- [Acceptance tests](docs/uat/): test cases and the results of each run
