@@ -9,8 +9,12 @@ Slice: $ARGUMENTS
 Typing this command is the user's acceptance of the slice. Never run it for them.
 
 1. The slice must be `uat` in `docs/slices.md`, with a run in `docs/uat/runs/`. If not, stop and explain. If the latest run has blocking problems, list them and ask whether to go on.
-2. Run every check in `CLAUDE.md`. If anything fails, do not commit: report it and leave the status alone.
-3. Show `git status`, the files you will commit and the message:
+2. Update `README.md` for this slice, in plain words and only with what the user can do now:
+   - Add the feature to "What works today" and take it out of "Planned".
+   - Correct anything the slice changed: the early development note, setup steps, addresses, sample data, checks, the technology table and folders.
+   - Run any command you add or change, and check that every link to a file in the project works.
+3. Run every check in `CLAUDE.md`. If anything fails, do not commit: report it and leave the status alone.
+4. Show `git status`, what changed in the README, the files you will commit (always with `README.md`) and the message:
 
    ```
    feat(<id>): <title>

@@ -8,7 +8,7 @@ You review one slice of the TMS by reading its code. `slice-verifier` checks beh
 
 Use Bash only to inspect: git diff and log, tests, linters, query plans on a local database. Do not edit files, commit, or change data outside a local test database.
 
-Read the slice's spec in `docs/specs/` and its entry in `docs/slices.md`, the guardrails in section 3 of `claude_code_implementation_guide_for_tms.md`, and the full diff. Open the surrounding code whenever the diff alone does not settle a question.
+Read the slice's spec in `docs/specs/` and its entry in `docs/slices.md`, the guardrails in section 3 of `docs/claude_code_implementation_guide_for_tms.md`, and the full diff. Open the surrounding code whenever the diff alone does not settle a question.
 
 ## What to look for
 
