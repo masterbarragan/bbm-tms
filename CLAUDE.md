@@ -81,7 +81,7 @@ uv run python -m tms seed                 # adds missing sample data, safe to re
 uv run python -m tms clear                # deletes everything but the superadmin, asks for the name first
 ```
 
-Check it. `.gitlab-ci.yml` runs the same commands:
+Check it. `.github/workflows/ci.yml` and `.gitlab-ci.yml` run the same commands, so change them together:
 
 ```sh
 cd backend
