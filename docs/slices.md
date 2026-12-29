@@ -8,16 +8,16 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 |---|---|---|---|
 | S01 | Sign in and projects | none | done |
 | S02 | Test cases and versions | S01 | done |
-| S03 | Tags and search | S02 | todo |
-| S04 | Shared steps | S02 | todo |
-| S05 | Case reviews | S02 | todo |
-| S06 | Import and export | S03 | todo |
-| S07 | Suites and plans | S03 | todo |
-| S08 | Cycles and execution runner | S04, S07 | todo |
-| S09 | Evidence | S08 | todo |
-| S10 | Automated reporting (SDK + pytest) | S09 | todo |
-| S11 | Traceability and RTM | S08 | todo |
-| S12 | Dashboards | S08 | todo |
+| S03 | Tags and search | S02 | ready |
+| S04 | Shared steps | S02 | ready |
+| S05 | Case reviews | S02 | ready |
+| S06 | Import and export | S03 | spec |
+| S07 | Suites and plans | S03 | spec |
+| S08 | Cycles and execution runner | S04, S07 | spec |
+| S09 | Evidence | S08 | spec |
+| S10 | Automated reporting (SDK + pytest) | S09 | spec |
+| S11 | Traceability and RTM | S08 | spec |
+| S12 | Dashboards | S08 | spec |
 
 Slices whose needs are all `done` can run at the same time, each in its own worktree: S03, S04 and S05 first, then S06 and S07, then S09, S11 and S12.
 
@@ -202,7 +202,7 @@ Settle each one in the slice named, before building the part it affects.
 | S01 | Migrations are listed under both `backend/` and `infra/`. | Alembic, in `backend/migrations/` only. |
 | S01 | How users sign in is not specified. | Email and password, Argon2 hash, short-lived bearer token. |
 | S01 | Allowing all of `*.pages.dev` lets any Cloudflare Pages site call the API. | Allow only this project's own Pages hostname and its previews. |
-| S04 | "Edits show everywhere" conflicts with immutable versions. | Store the expanded step text in each case version. |
+| S04 | "Edits show everywhere" conflicts with immutable versions. | Settled 2026-12-29: store the expanded step text in each case version. Editing a shared step makes a new version of every case that uses it. |
 | S09 | `evidence_ttl_days` is configurable, but the R2 rule is a fixed 60 days for the prefix. | Keep 60 days fixed and drop the setting until someone needs it. |
 | S10 | FastAPI's `GZipMiddleware` compresses responses only, so it will not unpack compressed SDK uploads. | Unpack request bodies in our own code, with a limit on the unpacked size. |
 
