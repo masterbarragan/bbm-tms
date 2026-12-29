@@ -103,6 +103,29 @@ def open_project(
     return ProjectAccess(project, role)
 
 
+def lock_project(session: Session, project_id: int) -> Project:
+    """Changes to what a project consists of take turns.
+
+    Hold this lock to create or delete a test case, and to change the tags of the
+    project or of a case. The order of locks is the same everywhere, so that no
+    two requests ever wait for each other:
+
+    1. the project, with this function, right after `open_project`
+    2. test cases, in the order of their ids if there are several
+
+    Never ask for the project lock while holding a case. Tags have no lock of
+    their own: whoever may change them holds the project. A change of a case that
+    leaves its tags alone, such as archiving, only locks the case.
+    """
+    return session.scalars(
+        select(Project)
+        .where(Project.id == project_id)
+        # Writing a row that belongs to the project, such as an audit row, goes on.
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one()
+
+
 def new_api_token() -> str:
     return API_TOKEN_PREFIX + secrets.token_urlsafe(32)
 

@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
@@ -208,3 +209,66 @@ def serving(settings: Settings) -> Iterator[str]:
 @pytest.fixture
 def world(client: TestClient, database: Database) -> World:
     return World(client, database)
+
+
+class Shop:
+    """The project of the spec's examples, and calls to its test cases by name."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.id = world.project(
+            "web-shop",
+            boss=Role.ADMIN,
+            leo=Role.QA_LEAD,
+            mia=Role.QA_ENGINEER,
+            sam=Role.VIEWER,
+        )
+        self.project_url = f"/api/v1/projects/{self.id}"
+        self.url = f"{self.project_url}/test-cases"
+        self.headers = {name: world.login(name) for name in ("boss", "leo", "mia", "sam")}
+
+    def url_of(self, path: str) -> str:
+        return self.project_url + path[3:] if path.startswith("/../") else self.url + path
+
+    def call(
+        self, name: str, method: str, path: str = "", body: object = None, status: int = 200
+    ) -> Any:
+        response = self.world.client.request(
+            method, self.url_of(path), json=body, headers=self.headers[name]
+        )
+        assert response.status_code == status, response.text
+        return response.json() if response.content else None
+
+    def tags(
+        self, name: str, method: str = "GET", path: str = "", body: object = None, status: int = 200
+    ) -> Any:
+        return self.call(name, method, f"/../tags{path}", body, status)
+
+    def create(self, name: str = "mia", **fields: object) -> Any:
+        return self.call(name, "POST", body={"title": "Pay"} | fields, status=201)
+
+    def error(self, name: str, method: str, path: str, body: object, status: int) -> Any:
+        return self.call(name, method, path, body, status)["error"]
+
+    def actions(self) -> list[str]:
+        return [row.action.removeprefix("test_case.") for row in self.world.audit()]
+
+
+@pytest.fixture
+def shop(world: World) -> Shop:
+    return Shop(world)
+
+
+def wait_until_blocked(shop: Shop) -> None:
+    """Until one of our connections waits for a lock that another one holds."""
+    query = text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with shop.world.database.transaction() as session:
+            if session.scalar(query):
+                return
+        time.sleep(0.02)
+    raise AssertionError("The second transaction did not wait for the first")

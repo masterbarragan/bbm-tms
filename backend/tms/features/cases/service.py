@@ -2,16 +2,16 @@ from sqlalchemy import and_, delete, func, select, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tms.access import Principal, Role, open_project, require_user
+from tms.access import Principal, Role, lock_project, open_project, require_user
 from tms.actors import actor_names
 from tms.core import audit
 from tms.core.db import flush_or_conflict
 from tms.core.errors import Conflict, NotFound, StaleRevision
+from tms.core.words import plain_words
 from tms.features.cases.models import DeletedCaseKey, TestCase, TestCaseVersion
 from tms.features.cases.schemas import (
     CaseCreate,
     CaseOut,
-    CasePage,
     CaseSummary,
     CaseUpdate,
     Step,
@@ -19,9 +19,14 @@ from tms.features.cases.schemas import (
     VersionSummary,
 )
 from tms.features.projects.models import Project
+from tms.features.tags.models import TestCaseTag
+from tms.features.tags.service import CASE_TAGS, write_tags
 
 CONTENT_FIELDS = ("title", "preconditions", "steps")
 DETAIL_FIELDS = ("priority", "kind", "status")
+
+MAX_SEARCH_BODY = 100_000
+"""PostgreSQL limits the size of a tsvector to 1 MB."""
 
 NO_CASE = "Test case not found."
 
@@ -31,43 +36,6 @@ _OF_CASE = and_(
 
 # Reads take no locks, and each statement sees what is saved at its own moment.
 # So what has to fit together in one answer is read with one statement.
-
-
-def list_cases(
-    session: Session,
-    principal: Principal,
-    project_id: int,
-    *,
-    archived: bool = False,
-    limit: int = 50,
-    cursor: int | None = None,
-) -> CasePage:
-    """Newest first. The cursor is the id of the last case the caller has.
-
-    Ids never move, so cases that come or go meanwhile cannot shift a page.
-    """
-    open_project(session, principal, project_id)
-    in_list = (TestCase.project_id == project_id, TestCase.is_archived.is_(archived))
-    count = select(func.count()).select_from(TestCase).where(*in_list)
-    query = (
-        select(TestCase, count.correlate(None).scalar_subquery())
-        .where(*in_list)
-        .order_by(TestCase.id.desc())
-        .limit(limit + 1)
-    )
-    if cursor is not None:
-        query = query.where(TestCase.id < cursor)
-    found = session.execute(query).all()
-    cases = [case for case, _ in found[:limit]]
-    # An empty first page is an empty list. After a cursor there may be cases before it.
-    beyond = 0 if found or cursor is None else session.scalar(count) or 0
-    total = found[0][1] if found else beyond
-    names = actor_names(session, _authors(*cases))
-    return CasePage(
-        items=[_summary(case, names) for case in cases],
-        total=total,
-        next_cursor=str(cases[-1].id) if len(found) > limit else None,
-    )
 
 
 def get_case(session: Session, principal: Principal, project_id: int, key: str) -> CaseOut:
@@ -108,7 +76,7 @@ def get_version(
     session: Session, principal: Principal, project_id: int, key: str, version: int
 ) -> VersionOut:
     open_project(session, principal, project_id)
-    _, stored = _read(session, project_id, key, version)
+    _, stored, _ = _read(session, project_id, key, version)
     if stored is None:
         raise NotFound("This test case has no such version.")
     return VersionOut(
@@ -125,7 +93,7 @@ def create_case(
     session: Session, principal: Principal, project_id: int, data: CaseCreate
 ) -> CaseOut:
     open_project(session, principal, project_id, Role.QA_ENGINEER)
-    project = _lock_keys(session, project_id)
+    project = lock_project(session, project_id)
     key = data.key or _next_key(session, project)
     old = session.get(DeletedCaseKey, (project_id, key))
     case = TestCase(
@@ -141,6 +109,7 @@ def create_case(
         revision=old.last_revision + 1 if old else 1,
         created_by_ref=principal.actor_ref,
         updated_by_ref=principal.actor_ref,
+        **search_columns(data.title, data.preconditions, data.steps),
     )
     session.add(case)
     flush_or_conflict(
@@ -150,6 +119,8 @@ def create_case(
         field="key",
     )
     _add_version(session, principal, case, data.preconditions, data.steps)
+    if data.tags:
+        write_tags(session, principal, project_id, {case.id: ([], data.tags)})
     _record(
         session,
         principal,
@@ -159,22 +130,9 @@ def create_case(
         priority=case.priority,
         kind=case.kind,
         status=case.status,
+        **({"tags": data.tags} if data.tags else {}),
     )
     return _show(session, case)
-
-
-def _lock_keys(session: Session, project_id: int) -> Project:
-    """Creating and deleting cases take turns in a project.
-
-    So an automatic key is never one that someone else is saving at this moment,
-    and a new case knows about a deletion with the same key.
-    """
-    return session.scalars(
-        select(Project)
-        .where(Project.id == project_id)
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    ).one()
 
 
 def _next_key(session: Session, project: Project) -> str:
@@ -209,6 +167,8 @@ def update_case(
     session: Session, principal: Principal, project_id: int, key: str, data: CaseUpdate
 ) -> CaseOut:
     open_project(session, principal, project_id, Role.QA_ENGINEER)
+    if data.tags is not None:
+        lock_project(session, project_id)
     case = _lock_case(session, project_id, key)
     if case.is_archived:
         raise Conflict("This test case is archived. Restore it before you change it.")
@@ -227,6 +187,7 @@ def update_case(
         "preconditions": current.preconditions,
         "steps": _steps(current),
         **{name: getattr(case, name) for name in DETAIL_FIELDS},
+        "tags": _tags(session, case),
     }
     given = {name: getattr(data, name) for name in data.model_fields_set - {"revision"}}
     changed = {name: value for name, value in given.items() if value != before[name]}
@@ -236,16 +197,22 @@ def update_case(
     # The versions hold the full text, so the log only says what kind of change it was.
     changes: dict[str, object] = {
         name: {"from": before[name], "to": changed[name]}
-        for name in ("title", *DETAIL_FIELDS)
+        for name in ("title", *DETAIL_FIELDS, "tags")
         if name in changed
     }
     for name in DETAIL_FIELDS:
         if name in changed:
             setattr(case, name, changed[name])
+    if "tags" in changed:
+        write_tags(session, principal, project_id, {case.id: (before["tags"], changed["tags"])})
     if any(name in changed for name in CONTENT_FIELDS):
         after = before | changed
         case.title = after["title"]
         case.current_version += 1
+        for column, text in search_columns(
+            after["title"], after["preconditions"], after["steps"]
+        ).items():
+            setattr(case, column, text)
         _add_version(session, principal, case, after["preconditions"], after["steps"])
         changes["version"] = {"from": current.version, "to": case.current_version}
         changes["content"] = [name for name in CONTENT_FIELDS if name in changed]
@@ -280,7 +247,7 @@ def delete_case(session: Session, principal: Principal, project_id: int, key: st
     """For a case created by mistake. Anything with a history is archived instead."""
     open_project(session, principal, project_id, Role.QA_LEAD)
     require_user(principal)
-    _lock_keys(session, project_id)
+    lock_project(session, project_id)
     case = _lock_case(session, project_id, key)
     if case.current_version > 1:
         raise Conflict(
@@ -294,6 +261,11 @@ def delete_case(session: Session, principal: Principal, project_id: int, key: st
     )
     _record(session, principal, case, "test_case.delete", title=case.title)
     session.execute(
+        delete(TestCaseTag).where(
+            TestCaseTag.project_id == project_id, TestCaseTag.test_case_id == case.id
+        )
+    )
+    session.execute(
         delete(TestCaseVersion).where(
             TestCaseVersion.project_id == project_id, TestCaseVersion.test_case_id == case.id
         )
@@ -304,17 +276,17 @@ def delete_case(session: Session, principal: Principal, project_id: int, key: st
 
 def _read(
     session: Session, project_id: int, key: str, version: int | None = None
-) -> tuple[TestCase, TestCaseVersion | None]:
-    """The case with its current or the given version, both from the same moment."""
+) -> tuple[TestCase, TestCaseVersion | None, list[str]]:
+    """The case with its current or the given version and its tags, all from the same moment."""
     wanted = TestCaseVersion.version == (TestCase.current_version if version is None else version)
     row = session.execute(
-        select(TestCase, TestCaseVersion)
+        select(TestCase, TestCaseVersion, CASE_TAGS)
         .outerjoin(TestCaseVersion, and_(_OF_CASE, wanted))
         .where(TestCase.project_id == project_id, TestCase.key_code == key.upper())
     ).one_or_none()
     if row is None:
         raise NotFound(NO_CASE)
-    return row[0], row[1]
+    return row[0], row[1], row[2]
 
 
 def _lock_case(session: Session, project_id: int, key: str) -> TestCase:
@@ -338,6 +310,19 @@ def _version(session: Session, case: TestCase, version: int) -> TestCaseVersion 
             TestCaseVersion.version == version,
         )
     )
+
+
+def _tags(session: Session, case: TestCase) -> list[str]:
+    return session.scalars(select(CASE_TAGS).where(TestCase.id == case.id)).one()
+
+
+def search_columns(title: str, preconditions: str, steps: list[Step]) -> dict[str, str]:
+    """What searching looks at. It has to change together with the content of a case."""
+    body = [preconditions, *(part for s in steps for part in (s.action, s.data, s.expected))]
+    return {
+        "search_title": plain_words(title),
+        "search_body": plain_words("\n".join(body))[:MAX_SEARCH_BODY],
+    }
 
 
 def _add_version(
@@ -378,7 +363,7 @@ def _record(
     )
 
 
-def _authors(*cases: TestCase) -> set[str]:
+def authors(*cases: TestCase) -> set[str]:
     return {ref for case in cases for ref in (case.created_by_ref, case.updated_by_ref)}
 
 
@@ -387,11 +372,11 @@ def _steps(version: TestCaseVersion) -> list[Step]:
     return [Step.model_construct(**step) for step in version.steps_json]
 
 
-def _summary(case: TestCase, names: dict[str, str]) -> CaseSummary:
-    return CaseSummary.model_validate(_fields(case, names))
+def summary(case: TestCase, names: dict[str, str], tags: list[str]) -> CaseSummary:
+    return CaseSummary.model_validate(_fields(case, names, tags))
 
 
-def _fields(case: TestCase, names: dict[str, str]) -> dict[str, object]:
+def _fields(case: TestCase, names: dict[str, str], tags: list[str]) -> dict[str, object]:
     return {
         "key": case.key_code,
         "title": case.title,
@@ -401,6 +386,7 @@ def _fields(case: TestCase, names: dict[str, str]) -> dict[str, object]:
         "is_archived": case.is_archived,
         "version": case.current_version,
         "revision": case.revision,
+        "tags": tags,
         "created_by": names[case.created_by_ref],
         "created_at": case.created_at,
         "updated_by": names[case.updated_by_ref],
@@ -410,13 +396,16 @@ def _fields(case: TestCase, names: dict[str, str]) -> dict[str, object]:
 
 def _show(session: Session, case: TestCase) -> CaseOut:
     """For a case that this transaction created or locked, so nobody changes it meanwhile."""
-    return _full(session, case, _version(session, case, case.current_version))
+    current = _version(session, case, case.current_version)
+    return _full(session, case, current, _tags(session, case))
 
 
-def _full(session: Session, case: TestCase, current: TestCaseVersion | None) -> CaseOut:
+def _full(
+    session: Session, case: TestCase, current: TestCaseVersion | None, tags: list[str]
+) -> CaseOut:
     if current is None:
         raise RuntimeError(f"Test case {case.id} has no version {case.current_version}")
     return CaseOut.model_validate(
-        _fields(case, actor_names(session, _authors(case)))
+        _fields(case, actor_names(session, authors(case)), tags)
         | {"preconditions": current.preconditions, "steps": _steps(current)}
     )

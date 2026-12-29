@@ -3,11 +3,12 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from tms.api import PrincipalDep, SessionDep
-from tms.features.cases import service
+from tms.features.cases import search, service
 from tms.features.cases.schemas import (
     CaseCreate,
     CaseOut,
     CasePage,
+    CaseSearch,
     CaseUpdate,
     VersionOut,
     VersionSummary,
@@ -25,7 +26,7 @@ def list_cases(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: Annotated[int | None, Query(description="`next_cursor` of the page before")] = None,
 ) -> CasePage:
-    return service.list_cases(
+    return search.list_cases(
         session, principal, project_id, archived=archived, limit=limit, cursor=cursor
     )
 
@@ -35,6 +36,17 @@ def create_case(
     project_id: int, body: CaseCreate, session: SessionDep, principal: PrincipalDep
 ) -> CaseOut:
     return service.create_case(session, principal, project_id, body)
+
+
+# Before /{key}, which would take "search" for the key of a case.
+@router.get("/search")
+def search_cases(
+    project_id: int,
+    filters: Annotated[CaseSearch, Query()],
+    session: SessionDep,
+    principal: PrincipalDep,
+) -> CasePage:
+    return search.search_cases(session, principal, project_id, filters)
 
 
 @router.get("/{key}")

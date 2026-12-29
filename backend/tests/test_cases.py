@@ -1,16 +1,14 @@
 """Slice S02: test cases and versions, through the API."""
 
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
 
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from tests.conftest import World, after_statement
+from tests.conftest import Shop, after_statement, wait_until_blocked
 from tests.test_mcp import make_token
 from tms.access import Role, UserPrincipal
 from tms.core.errors import AppError, Conflict, NotFound, StaleRevision
@@ -23,45 +21,6 @@ STEPS = [
     {"action": "Choose the saved card", "data": "Visa 4242", "expected": ""},
     {"action": "Confirm", "data": "", "expected": "Line one\nLine two"},
 ]
-
-
-class Shop:
-    """The project of the spec's examples, and calls to its test cases by name."""
-
-    def __init__(self, world: World) -> None:
-        self.world = world
-        self.id = world.project(
-            "web-shop",
-            boss=Role.ADMIN,
-            leo=Role.QA_LEAD,
-            mia=Role.QA_ENGINEER,
-            sam=Role.VIEWER,
-        )
-        self.url = f"/api/v1/projects/{self.id}/test-cases"
-        self.headers = {name: world.login(name) for name in ("boss", "leo", "mia", "sam")}
-
-    def call(
-        self, name: str, method: str, path: str = "", body: object = None, status: int = 200
-    ) -> Any:
-        response = self.world.client.request(
-            method, self.url + path, json=body, headers=self.headers[name]
-        )
-        assert response.status_code == status, response.text
-        return response.json() if response.content else None
-
-    def create(self, name: str = "mia", **fields: object) -> Any:
-        return self.call(name, "POST", body={"title": "Pay"} | fields, status=201)
-
-    def error(self, name: str, method: str, path: str, body: object, status: int) -> Any:
-        return self.call(name, method, path, body, status)["error"]
-
-    def actions(self) -> list[str]:
-        return [row.action.removeprefix("test_case.") for row in self.world.audit()]
-
-
-@pytest.fixture
-def shop(world: World) -> Shop:
-    return Shop(world)
 
 
 def test_a_new_case_gets_the_next_key_and_keeps_its_steps_in_order(shop: Shop) -> None:
@@ -77,6 +36,7 @@ def test_a_new_case_gets_the_next_key_and_keeps_its_steps_in_order(shop: Shop) -
         "is_archived": False,
         "version": 1,
         "revision": 1,
+        "tags": [],
         "created_by": "Mia",
         "created_at": "",
         "updated_by": "Mia",
@@ -270,21 +230,6 @@ def test_an_old_revision_overwrites_nothing(shop: Shop, change: dict[str, object
     assert shop.actions() == ["create", "update", "update"]
 
 
-def wait_until_blocked(shop: Shop) -> None:
-    """Until one of our connections waits for a lock that another one holds."""
-    query = text(
-        "SELECT count(*) FROM pg_stat_activity"
-        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-    )
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        with shop.world.database.transaction() as session:
-            if session.scalar(query):
-                return
-        time.sleep(0.02)
-    raise AssertionError("The second transaction did not wait for the first")
-
-
 Change = Callable[[Session, UserPrincipal, int], object]
 
 
@@ -454,7 +399,7 @@ def test_a_read_fits_together_whenever_a_change_gets_in_between(
     while happened:
         number += 1
         with shop.world.database.transaction() as session:
-            session.execute(text("TRUNCATE test_case_versions, test_cases, deleted_test_case_keys"))
+            session.execute(text("TRUNCATE test_cases, deleted_test_case_keys CASCADE"))
             session.execute(text("UPDATE projects SET last_case_number = 0"))
         shop.create()
         with after_statement(number, change_now(shop, change)) as was_changed:
@@ -665,8 +610,10 @@ def fill(shop: Shop, count: int) -> None:
             text(
                 "WITH made AS (INSERT INTO test_cases (project_id, key_code, title, priority,"
                 " kind, status, is_archived, current_version, revision, created_by_ref,"
-                " updated_by_ref) SELECT :project, 'TC-' || n, 'Case ' || n, 'low', 'manual',"
-                " 'draft', false, 1, 1, 'user:' || (1 + n % 4), 'agent:a' || n"
+                " updated_by_ref, search_title, search_body)"
+                " SELECT :project, 'TC-' || n, 'Case ' || n, 'low', 'manual',"
+                " 'draft', false, 1, 1, 'user:' || (1 + n % 4), 'agent:a' || n,"
+                " 'case ' || n, ''"
                 " FROM generate_series(1, :count) n ORDER BY n RETURNING project_id, id, title)"
                 " INSERT INTO test_case_versions (project_id, test_case_id, version, title,"
                 " preconditions, steps_json, created_by_ref)"

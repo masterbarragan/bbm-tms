@@ -1,6 +1,7 @@
+from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import BigInteger, ForeignKey, Identity
+from sqlalchemy import BigInteger, ForeignKey, Identity, insert
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -42,4 +43,30 @@ def record(
             entity_id=str(entity_id),
             changes_json=changes or {},
         )
+    )
+
+
+def record_many(
+    session: Session,
+    *,
+    actor_ref: str,
+    project_id: int,
+    action: str,
+    entity_type: str,
+    changes: Mapping[int, dict[str, Any]],
+) -> None:
+    """One audit row for each thing that changed, by its id, in a single statement."""
+    session.execute(
+        insert(AuditLog),
+        [
+            {
+                "project_id": project_id,
+                "actor_ref": actor_ref,
+                "action": action,
+                "entity_type": entity_type,
+                "entity_id": str(entity_id),
+                "changes_json": change,
+            }
+            for entity_id, change in changes.items()
+        ],
     )

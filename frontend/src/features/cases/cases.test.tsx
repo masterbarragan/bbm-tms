@@ -22,6 +22,7 @@ const CASE = {
   priority: "high",
   kind: "manual",
   status: "active",
+  tags: [] as string[],
   is_archived: false,
   version: 1,
   revision: 1,
@@ -38,8 +39,8 @@ const history = (...versions: number[]) =>
     created_at: CASE.created_at,
   }));
 const URL = "/api/v1/projects/1/test-cases";
-const LIST = `GET ${URL}?archived=false&limit=50`;
-const ARCHIVE = `GET ${URL}?archived=true&limit=50`;
+const LIST = `GET ${URL}/search?archived=false&limit=50`;
+const ARCHIVE = `GET ${URL}/search?archived=true&limit=50`;
 const page = (items: unknown[], total = items.length, next_cursor: string | null = null) => ({
   body: { items, total, next_cursor },
 });
@@ -47,6 +48,7 @@ const api = (role = "qa_engineer") => ({
   "GET /api/v1/projects": project(role),
   [LIST]: page([CASE]),
   [ARCHIVE]: page([]),
+  "GET /api/v1/projects/1/tags": { body: [] },
   [`GET ${URL}/TC-1`]: { body: CASE },
   [`GET ${URL}/TC-1/versions`]: { body: history(1) },
 });
@@ -97,6 +99,7 @@ test("a project opens on its cases, and a new case leads to its own page", async
       priority: "medium",
       kind: "manual",
       status: "draft",
+      tags: [],
     },
   ]);
   const steps = within(screen.getByRole("region", { name: "Steps" })).getAllByRole("listitem");
@@ -490,6 +493,7 @@ test("a detail that only the other one changed is kept, and the form shows it", 
   expect(sent(calls, "PATCH")[1]).toEqual({
     revision: 2,
     title: MINE,
+    tags: [],
     preconditions: CASE.preconditions,
     steps: CASE.steps,
     priority: "critical",
@@ -664,7 +668,7 @@ async function saveCase(more: object = {}) {
     [`GET ${URL}/TC-2`]: other,
     [`GET ${URL}/TC-2/versions`]: { body: history(1) },
     [`GET ${URL}/TC-1/versions/1`]: { body: { ...history(1)[0], preconditions: "", steps: [] } },
-    "GET /api/v1/projects/2/test-cases?archived=false&limit=50": page([]),
+    "GET /api/v1/projects/2/test-cases/search?archived=false&limit=50": page([]),
     ...more,
   });
   const app = openApp("/p/web/cases", MIA);
@@ -940,7 +944,7 @@ test("a viewer in the editor is told why there is no form", async () => {
 // AC12
 
 test("switching project from a case leads to the other project's list", async () => {
-  fakeApi({ ...api(), "GET /api/v1/projects/2/test-cases?archived=false&limit=50": page([]) });
+  fakeApi({ ...api(), "GET /api/v1/projects/2/test-cases/search?archived=false&limit=50": page([]) });
   const { user, router } = openApp("/p/web/cases/TC-1", MIA);
   await screen.findByRole("heading", { name: /^TC-1/ });
   await user.selectOptions(screen.getByLabelText("Project"), "Mobile app");
