@@ -13,10 +13,12 @@ export const ROLE_LABELS: Record<Role, string> = {
  * in step with the roles that services pass to `open_project`.
  */
 export const ROLE_ABILITIES: Record<Role, string> = {
-  viewer: "Can see the project and its members. Cannot change anything.",
-  qa_engineer: "For now the same as Viewer: can see the project and its members.",
-  qa_lead: "For now the same as Viewer: can see the project and its members.",
-  admin: "Can see the project, add and remove members, change roles, and create and revoke API tokens.",
+  viewer: "Can see the project, its members and its test cases. Cannot change anything.",
+  qa_engineer: "Can see everything in the project, and create, edit, archive and restore test cases.",
+  qa_lead:
+    "The same as QA engineer. A person, but not an API token, can also delete a test case that is still at version 1.",
+  admin:
+    "The same as QA lead. Can also add and remove members, change roles, and create and revoke API tokens.",
 };
 
 /** For showing and hiding controls only. The server makes the real decision. */

@@ -7,6 +7,7 @@ import { Form } from "../../components/Form";
 import { Page } from "../../components/Page";
 import { Empty, FormError, LoadError, Loading } from "../../components/states";
 import { request } from "../../lib/api";
+import { SLUG_FORMAT } from "../../lib/formats";
 import { lastProject, projectsQuery, useProjects, type Project } from "../../lib/projects";
 import { ROLE_LABELS } from "../../lib/roles";
 import { useSession } from "../../lib/session";
@@ -122,7 +123,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
           onChange={(event) => setOwnSlug(event.target.value)}
           error={create.error}
           hint="Used in links. Small letters, numbers and hyphens. It cannot be changed later."
-          pattern="[a-z0-9]+(-[a-z0-9]+)*"
+          {...SLUG_FORMAT}
           minLength={2}
           maxLength={50}
           required

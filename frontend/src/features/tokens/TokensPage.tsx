@@ -9,6 +9,7 @@ import { RoleField, RoleGuide } from "../../components/Role";
 import { Empty, FormError, LoadError, Loading } from "../../components/states";
 import { request } from "../../lib/api";
 import { keepFocusInPage } from "../../lib/focus";
+import { SLUG_FORMAT } from "../../lib/formats";
 import { projectKey, useProject } from "../../lib/projects";
 import { ROLE_LABELS, hasRole, type Role } from "../../lib/roles";
 import { useUpdateList } from "../../lib/useUpdateList";
@@ -158,7 +159,7 @@ function CreateTokenForm({ onCreated }: { onCreated: (token: CreatedToken) => vo
         label="Name"
         name="name"
         hint="Such as gitlab-ci. Small letters, numbers and hyphens. Each name can be used only once in a project, even after its token is revoked."
-        pattern="[a-z0-9]+(-[a-z0-9]+)*"
+        {...SLUG_FORMAT}
         minLength={2}
         maxLength={50}
         autoComplete="off"

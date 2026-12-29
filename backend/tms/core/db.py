@@ -55,7 +55,9 @@ class Database:
             yield session
 
 
-def flush_or_conflict(session: Session, constraint: str, message: str) -> None:
+def flush_or_conflict(
+    session: Session, constraint: str, message: str, *, field: str | None = None
+) -> None:
     """Flush, turning a violation of `constraint` into a 409.
 
     The database decides, so two requests at the same moment cannot both pass
@@ -66,7 +68,7 @@ def flush_or_conflict(session: Session, constraint: str, message: str) -> None:
     except IntegrityError as exc:
         cause = exc.orig
         if isinstance(cause, psycopg.Error) and cause.diag.constraint_name == constraint:
-            raise Conflict(message) from exc
+            raise Conflict(message, field=field) from exc
         raise
 
 

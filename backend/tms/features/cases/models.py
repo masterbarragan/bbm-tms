@@ -1,0 +1,81 @@
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Identity,
+    Index,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from tms.core.db import Base, CreatedAt
+
+
+class TestCase(CreatedAt, Base):
+    __test__ = False  # Not a test class, whatever pytest makes of the name.
+    __tablename__ = "test_cases"
+    __table_args__ = (
+        UniqueConstraint("project_id", "key_code"),
+        UniqueConstraint("project_id", "id"),
+        CheckConstraint("priority IN ('low', 'medium', 'high', 'critical')", name="priority"),
+        CheckConstraint("kind IN ('manual', 'automated')", name="kind"),
+        CheckConstraint("status IN ('draft', 'active')", name="status"),
+        # Serves the list. PostgreSQL reads it backwards for newest first.
+        Index("ix_test_cases_project_id_is_archived_id", "project_id", "is_archived", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    key_code: Mapped[str]
+    title: Mapped[str]
+    priority: Mapped[str]
+    kind: Mapped[str]
+    status: Mapped[str]
+    is_archived: Mapped[bool]
+    current_version: Mapped[int]
+    """Counts changes to the content."""
+    revision: Mapped[int]
+    """Counts every change, to notice two people editing at once."""
+    created_by_ref: Mapped[str]
+    updated_by_ref: Mapped[str]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class TestCaseVersion(CreatedAt, Base):
+    """The content of a case at one version. A trigger refuses every UPDATE."""
+
+    __test__ = False
+    __tablename__ = "test_case_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "test_case_id"], ["test_cases.project_id", "test_cases.id"]
+        ),
+    )
+
+    project_id: Mapped[int] = mapped_column(BigInteger)
+    test_case_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    title: Mapped[str]
+    preconditions: Mapped[str]
+    steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    created_by_ref: Mapped[str]
+
+
+class DeletedCaseKey(Base):
+    """The key of a deleted case. Automatic numbering passes it over.
+
+    Someone may still type it for a new case. That one starts after
+    `last_revision`, so what was read from the old case never fits the new one.
+    """
+
+    __tablename__ = "deleted_test_case_keys"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    key_code: Mapped[str] = mapped_column(primary_key=True)
+    last_revision: Mapped[int]

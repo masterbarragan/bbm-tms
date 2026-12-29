@@ -7,14 +7,17 @@ from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from tms.access import Role, UserPrincipal
+from tms.access import Principal, Role, UserPrincipal
 from tms.core.db import Base
 from tms.core.errors import Conflict, Forbidden
 from tms.features.accounts import service as accounts
 from tms.features.accounts.models import User
 from tms.features.accounts.schemas import UserCreate
+from tms.features.cases import service as cases
+from tms.features.cases.models import TestCase
 from tms.features.projects import service as projects
-from tms.features.projects.models import Project
+from tms.features.projects.models import Project, ProjectMember
+from tms.sample_cases import CASES
 
 USERS = {
     "ana@example.com": "Ana Admin",
@@ -152,7 +155,47 @@ def seed(session: Session, superadmin: UserCreate) -> list[str]:
         )
         projects.revoke_token(session, admin, project.id, old.id)
         added.append(f"project {sample.name}")
+
+    for sample in PROJECTS:
+        if count := _seed_cases(session, sample.slug):
+            added.append(f"{count} test cases in {sample.name}")
     return added
+
+
+def _seed_cases(session: Session, slug: str) -> int:
+    """Fill a sample project that has no cases, also one from before there were any."""
+    project_id = session.scalars(select(Project.id).where(Project.slug == slug)).one()
+    if session.scalar(select(TestCase.id).where(TestCase.project_id == project_id).limit(1)):
+        return 0
+    people = _people_who_write(session, project_id)
+    if not people:
+        return 0
+
+    def person(email: str) -> Principal:
+        # The members may have changed since the project was made.
+        return people.get(email) or next(iter(people.values()))
+
+    for sample in CASES[slug]:
+        author = person(sample.author)
+        case = cases.create_case(session, author, project_id, sample.data)
+        for email, edit in sample.edits:
+            cases.update_case(session, person(email), project_id, case.key, edit)
+        if sample.archived:
+            cases.archive_case(session, author, project_id, case.key)
+    return len(CASES[slug])
+
+
+def _people_who_write(session: Session, project_id: int) -> dict[str, Principal]:
+    """The members who may write test cases, by email. Admins come first."""
+    rows = session.execute(
+        select(User, ProjectMember.role)
+        .join(ProjectMember, ProjectMember.user_id == User.id)
+        .where(ProjectMember.project_id == project_id)
+        .order_by(User.id)
+    )
+    writers = [(user, Role(role)) for user, role in rows if Role(role).includes(Role.QA_ENGINEER)]
+    writers.sort(key=lambda writer: writer[1] is not Role.ADMIN)
+    return {user.email: UserPrincipal(user) for user, _ in writers}
 
 
 def _find_user(session: Session, email: str) -> User | None:

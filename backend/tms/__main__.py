@@ -118,7 +118,9 @@ def main() -> None:
     commands.add_parser(
         "create-superadmin", help="create a superadmin from the SUPERADMIN_* settings"
     )
-    commands.add_parser("seed", help="add sample users, projects and tokens (local only)")
+    commands.add_parser(
+        "seed", help="add sample users, projects, tokens and test cases (local only)"
+    )
     clear_parser = commands.add_parser("clear", help="delete all data (local only)")
     clear_parser.add_argument("--confirm", metavar="NAME", help="database name, to not be asked")
     args = parser.parse_args()

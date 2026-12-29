@@ -12,6 +12,8 @@ class Project(CreatedAt, Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     name: Mapped[str]
     slug: Mapped[str] = mapped_column(unique=True)
+    last_case_number: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    """The last number tried for an automatic test case key. It never goes down."""
 
 
 class ProjectMember(CreatedAt, Base):

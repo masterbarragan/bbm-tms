@@ -13,7 +13,12 @@ const isLeaving: BlockerFunction = ({ currentLocation, nextLocation }) =>
  * project, by signing out, or by reloading or closing the tab. For the last two
  * the browser shows its own words. Render at most one.
  */
-export function ConfirmLeave({ title, children }: { title: string; children: ReactNode }) {
+export function ConfirmLeave(props: {
+  title: string;
+  children: ReactNode;
+  /** Called when the user agrees to leave, just before it happens. */
+  onLeave?: () => void;
+}) {
   const blocker = useBlocker(isLeaving);
   const [leave, setLeave] = useState<(() => void) | null>(null);
   useLeaveGuard(useCallback((next: () => void) => setLeave(() => next), []));
@@ -26,16 +31,20 @@ export function ConfirmLeave({ title, children }: { title: string; children: Rea
   if (!leave && blocker.state !== "blocked") return null;
   return (
     <ConfirmDialog
-      title={title}
+      title={props.title}
       action="Leave"
       pending={false}
-      onConfirm={() => (leave ? leave() : blocker.proceed?.())}
+      onConfirm={() => {
+        props.onLeave?.();
+        if (leave) leave();
+        else blocker.proceed?.();
+      }}
       onClose={() => {
         setLeave(null);
         blocker.reset?.();
       }}
     >
-      {children}
+      {props.children}
     </ConfirmDialog>
   );
 }

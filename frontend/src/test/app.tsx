@@ -13,10 +13,12 @@ export const ROOT: User = { id: 9, email: "root@example.com", name: "Root", is_s
 type Reply = { status?: number; body?: unknown } | "offline" | "never";
 type Handler = Reply | ((body: unknown) => Reply | Promise<Reply>);
 
-export const apiError = (status: number, message: string, details: unknown[] = []) => ({
-  status,
-  body: { error: { code: "test", message, details } },
-});
+export const apiError = (
+  status: number,
+  message: string,
+  details: unknown[] = [],
+  code = "test",
+) => ({ status, body: { error: { code, message, details } } });
 
 /** Replaces fetch. Keys look like "GET /api/v1/projects". Unknown calls fail the test. */
 export function fakeApi(handlers: Record<string, Handler>) {

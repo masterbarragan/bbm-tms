@@ -1,11 +1,18 @@
-import { useEffect, useRef } from "react";
-import { NavLink, Navigate, Outlet, useLocation, useParams } from "react-router";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import {
+  NavLink,
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigationType,
+  useParams,
+} from "react-router";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { globalNav, projectNav } from "./registry";
 import { NotFound } from "../components/NotFound";
 import { LoadError, Loading } from "../components/states";
 import { leavePage } from "../lib/leaveGuard";
-import { setNotice, useNotice } from "../lib/notice";
+import { clearPageNotice, setNotice, useNotice } from "../lib/notice";
 import { rememberProject, useProjects } from "../lib/projects";
 import { hasRole } from "../lib/roles";
 import { clearSession, getEndReason, useSession, type User } from "../lib/session";
@@ -43,8 +50,29 @@ function Notice({ projectSlug }: { projectSlug: string | undefined }) {
   );
 }
 
+/**
+ * Another page starts at its top, without the message about the page before.
+ * Back and Forward ("POP") are left to the browser, which returns to the old place.
+ */
+function useFreshPages() {
+  const location = useLocation();
+  const isNew = useNavigationType() !== "POP";
+  const last = useRef(location);
+  // Before painting, or it flickers: a page with its data in the cache is as
+  // long as the one before at once, and would keep the scroll position.
+  useLayoutEffect(() => {
+    const { pathname, hash } = last.current;
+    last.current = location;
+    // A link within the page, such as "Skip to content".
+    if (location.pathname === pathname && location.hash !== hash) return;
+    clearPageNotice();
+    if (isNew) window.scrollTo(0, 0);
+  }, [location, isNew]);
+}
+
 /** The frame around every signed-in page. */
 function Frame({ user }: { user: User }) {
+  useFreshPages();
   const { projectSlug } = useParams();
   const { data: projects } = useProjects();
   const project = projects?.find((item) => item.slug === projectSlug);

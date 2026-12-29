@@ -46,7 +46,7 @@ export const routes: RouteObject[] = [
             path: "p/:projectSlug",
             element: <ProjectLayout />,
             children: [
-              { index: true, element: <Navigate to="members" replace /> },
+              { index: true, element: <Navigate to="cases" replace /> },
               ...projectRoutes,
               notFound,
             ],

@@ -50,7 +50,7 @@ test("each role is explained where a member gets one", async () => {
   fakeApi({ ...API, "POST /api/v1/projects/1/members": { status: 201, body: bob } });
   const { user, container } = openApp("/p/web/members", ANA);
   const role = await screen.findByLabelText("Role");
-  expect(role).toHaveAccessibleDescription(/same as Viewer/);
+  expect(role).toHaveAccessibleDescription(/create, edit, archive and restore test cases/);
   await user.selectOptions(role, "Admin");
   expect(role).toHaveAccessibleDescription(/add and remove members, change roles/);
   await user.click(screen.getByText("What each role can do"));
@@ -62,7 +62,7 @@ test("each role is explained where a member gets one", async () => {
   await user.type(screen.getByLabelText("Email"), "bob@example.com{Enter}");
   await screen.findByText("Bob was added.");
   expect(role).toHaveValue("qa_engineer");
-  await waitFor(() => expect(role).toHaveAccessibleDescription(/same as Viewer/));
+  await waitFor(() => expect(role).toHaveAccessibleDescription(/create, edit, archive and restore test cases/));
 
   const change = screen.getByLabelText("Role of Bob");
   await user.selectOptions(change, "Admin");
@@ -78,7 +78,7 @@ test("a token form explains its roles, and that a name is used up", async () => 
     "GET /api/v1/projects/1/tokens": { body: [TOKEN] },
   });
   const { user } = openApp("/p/web/tokens", ANA);
-  expect(await screen.findByLabelText("Role")).toHaveAccessibleDescription(/same as Viewer/);
+  expect(await screen.findByLabelText("Role")).toHaveAccessibleDescription(/create, edit, archive and restore test cases/);
   await user.click(screen.getByText("What each role can do"));
   const guide = within(screen.getByRole("group"));
   expect(guide.getByText("QA lead")).toBeVisible();

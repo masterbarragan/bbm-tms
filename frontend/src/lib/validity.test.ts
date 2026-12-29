@@ -24,3 +24,16 @@ test("text areas are checked like other fields", () => {
     notes: "Use at least 5 characters.",
   });
 });
+
+test("a field can name its own format and its limit", () => {
+  const form = document.createElement("form");
+  form.innerHTML = `<input name="own" pattern="[a-z]+" data-format="Use small letters." value="A">
+    <input name="plain" pattern="[a-z]+" value="A">
+    <textarea name="long" data-limit="2">abc</textarea>
+    <textarea name="fits" data-limit="3">abc</textarea>`;
+  expect(findProblems(form)).toEqual({
+    own: "Use small letters.",
+    plain: "This does not match the format described here.",
+    long: "Use at most 2 characters. This has 3.",
+  });
+});

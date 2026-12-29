@@ -1,5 +1,5 @@
 ---
-description: Add sample users, projects and tokens to the local database
+description: Add sample users, projects, tokens and test cases to the local database
 ---
 
 1. In `backend/`, run `uv run python -m tms seed`. It only works on a local database, adds what is missing and deletes nothing. If the database is not reachable or has no tables, do step 1 of `/run-app` first.
