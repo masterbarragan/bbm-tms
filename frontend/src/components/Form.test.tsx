@@ -50,8 +50,11 @@ test("a field that another one fills in loses its message too", async () => {
   await waitFor(() => expect(screen.queryByText("Fill in this field.")).not.toBeInTheDocument());
 
   await user.clear(screen.getByLabelText("Slug"));
-  await user.type(screen.getByLabelText("Slug"), "Web Shop{Enter}");
-  expect(screen.getByLabelText("Slug")).toHaveAccessibleDescription(/does not match the format/);
+  await user.type(screen.getByLabelText("Slug"), "Web_Shop{Enter}");
+  expect(screen.getByLabelText("Slug")).toHaveAccessibleDescription(
+    /Use small letters, numbers and single hyphens, such as web-shop\./,
+  );
+  expect(screen.getByLabelText("Slug")).toHaveFocus();
 });
 
 test("a password that is too short says how long it must be", async () => {

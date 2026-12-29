@@ -19,9 +19,11 @@ class AppError(Exception):
     status = 400
     code = "bad_request"
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, field: str | None = None) -> None:
+        """Name the `field` a problem is about, and a form shows the message there."""
         super().__init__(message)
         self.message = message
+        self.field = field
 
 
 class Unauthorized(AppError):
@@ -44,10 +46,19 @@ class Conflict(AppError):
     code = "conflict"
 
 
+class StaleRevision(Conflict):
+    """Someone else changed the thing since the caller read it."""
+
+    code = "stale_revision"
+
+
 class TooManyRequests(AppError):
     status = 429
     code = "too_many_requests"
 
+
+# PostgreSQL refuses a NUL character in text and a number too big for its column.
+UNSTORABLE = "A value is too large, or contains a character that cannot be stored."
 
 HTTP_CODES = {
     400: "bad_request",
@@ -75,7 +86,8 @@ def error_response(
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError) -> JSONResponse:
-        return error_response(exc.status, exc.code, exc.message)
+        details = [{"field": exc.field, "message": exc.message}] if exc.field else None
+        return error_response(exc.status, exc.code, exc.message, details)
 
     @app.exception_handler(HTTPException)
     async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
@@ -97,8 +109,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(DataError)
     async def value_error(_: Request, exc: DataError) -> JSONResponse:
-        # Such as a NUL character in text or a number too big for the column.
-        return error_response(422, "validation_error", "A value cannot be stored.")
+        return error_response(422, "validation_error", UNSTORABLE)
 
     @app.exception_handler(OperationalError)
     async def database_error(_: Request, exc: OperationalError) -> JSONResponse:

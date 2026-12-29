@@ -10,3 +10,8 @@ export function keepFocusInPage(preferred?: HTMLElement | null) {
     target?.focus();
   }, 100);
 }
+
+/** For a page that just opened at its top. Focus alone would scroll past the top bar. */
+export function focusMain() {
+  document.getElementById("main")?.focus({ preventScroll: true });
+}

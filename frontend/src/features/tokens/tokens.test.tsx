@@ -141,3 +141,18 @@ test("after being removed, the project and its forms disappear", async () => {
   expect(await screen.findByRole("heading", { name: "Project not found" })).toBeVisible();
   expect(screen.queryByRole("option", { name: "Web shop" })).not.toBeInTheDocument();
 });
+
+test("a badly formed token name says what a good one looks like", async () => {
+  const { calls } = fakeApi({
+    "GET /api/v1/projects": { body: [{ id: 1, name: "Web shop", slug: "web", role: "admin" }] },
+    [`GET ${BASE}`]: { body: [] },
+  });
+  const { user } = openApp("/p/web/tokens", ANA);
+  const name = await screen.findByLabelText("Name");
+  await user.type(name, "Gitlab CI{Enter}");
+  expect(
+    screen.getByText("Use small letters, numbers and single hyphens, such as web-shop."),
+  ).toBeVisible();
+  expect(name).toHaveFocus();
+  expect(calls.some(({ call }) => call.startsWith("POST"))).toBe(false);
+});

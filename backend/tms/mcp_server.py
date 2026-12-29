@@ -14,8 +14,11 @@ from contextlib import contextmanager
 from typing import Any, cast
 
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.server.mcpserver.exceptions import ResourceError
+from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import CallToolResult, InputRequiredResult
+from mcp_types import Tool as ToolInfo
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -24,12 +27,39 @@ from starlette.types import Receive, Scope, Send
 from tms.access import API_TOKEN_PREFIX, TokenPrincipal, authenticate_token
 from tms.core.config import Settings
 from tms.core.db import Database
-from tms.core.errors import AppError, Unauthorized, error_response
+from tms.core.errors import UNSTORABLE, AppError, Unauthorized, error_response
 from tms.core.registry import feature_modules
 
 
+class StrictMCPServer(MCPServer[Any]):
+    """Refuses arguments a tool does not have, for the tools of every feature.
+
+    The SDK drops them, so an agent that misspells one hears that all went well.
+    """
+
+    async def list_tools(self) -> list[ToolInfo]:
+        return [
+            tool.model_copy(
+                update={"input_schema": {**tool.input_schema, "additionalProperties": False}}
+            )
+            for tool in await super().list_tools()
+        ]
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        for tool in await self.list_tools():
+            known = tool.input_schema.get("properties", {})
+            if tool.name == name and (unknown := sorted(arguments.keys() - known.keys())):
+                raise ToolError(
+                    f"validation_error: {name} has no argument {', '.join(unknown)}. "
+                    f"Nothing was done. Its arguments are: {', '.join(known) or 'none'}."
+                )
+        return await super().call_tool(name, arguments, context)
+
+
 def create_mcp_server(settings: Settings) -> MCPServer[Any]:
-    server: MCPServer[Any] = MCPServer(
+    server = StrictMCPServer(
         "bbm-tms",
         title="BBM TMS",
         instructions="Test management system. Calls work in the project the token belongs to.",
@@ -91,3 +121,5 @@ def mcp_call(ctx: Context[Any, Any]) -> Iterator[tuple[Session, TokenPrincipal]]
             yield session, request.state.principal
     except AppError as exc:
         raise ResourceError(f"{exc.code}: {exc.message}") from exc
+    except DataError as exc:
+        raise ResourceError(f"validation_error: {UNSTORABLE}") from exc

@@ -59,8 +59,10 @@ export function Form({ onSubmit, children, ...props }: FormProps) {
           return result;
         });
       }}
-      onInput={(event) => {
-        const { name } = event.target as HTMLInputElement;
+      // Not onInput: a list sends that before its change event, and rendering in
+      // between puts a controlled list back to its old value.
+      onChange={(event) => {
+        const { name } = event.target as unknown as HTMLInputElement;
         setEdited((names) => (names.includes(name) ? names : [...names, name]));
         if (Object.keys(problems).length === 0) return;
         const form = event.currentTarget;

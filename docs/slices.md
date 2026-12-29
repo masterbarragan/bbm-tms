@@ -7,7 +7,7 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 | # | Slice | Needs | Status |
 |---|---|---|---|
 | S01 | Sign in and projects | none | done |
-| S02 | Test cases and versions | S01 | todo |
+| S02 | Test cases and versions | S01 | done |
 | S03 | Tags and search | S02 | todo |
 | S04 | Shared steps | S02 | todo |
 | S05 | Case reviews | S02 | todo |
@@ -41,9 +41,11 @@ A user signs in, switches project, and an admin manages members and API tokens. 
 
 ## S02 Test cases and versions
 
+Accepted: 2026-12-29
+
 A QA engineer writes, edits, archives and looks back through test cases with ordered steps.
 
-- **Data:** `test_cases` (including the search and review columns), `test_case_versions`.
+- **Data:** `test_cases`, `test_case_versions`.
 - **API:** case create, read, list, update, archive, delete, version history.
 - **MCP:** `get_test_case`, `create_test_case`, `update_test_case`, `archive_test_case`.
 - **UI:** cases table, case editor with step editing, version history.
@@ -58,7 +60,7 @@ A QA engineer writes, edits, archives and looks back through test cases with ord
 
 A user finds any case in seconds by words, a mistyped title, a key or tags.
 
-- **Data:** `tags`, `test_case_tags`, `pg_trgm`, GIN indexes.
+- **Data:** `tags`, `test_case_tags`, the search columns on `test_cases`, `pg_trgm`, GIN indexes.
 - **API:** tag catalog, bulk tag and untag, `/test-cases/search` with every filter in the guide and cursor paging.
 - **MCP:** `search_test_cases`, resource `tms://{project_slug}/tags`.
 - **UI:** `Cmd/Ctrl+K` search, tag and priority filters, tag manager, bulk tagging.
@@ -210,5 +212,5 @@ Found while building S01. No slice covers these yet.
 
 - Limit repeated failed sign-ins by account and by client address, and log them. A flood of sign-ins also slows the whole API. Avoid a hard account lockout, which would let anyone lock out a superadmin.
 - Let users change their password, and let a superadmin reset one or deactivate a user.
-- Run the CI pipeline once. It has not run yet.
+- Run the GitLab CI pipeline once, or remove it. Only GitHub Actions has run so far.
 - Set `PAGES_HOSTNAME`. Until then no Cloudflare Pages site can call the API.

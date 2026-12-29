@@ -1,24 +1,20 @@
 import asyncio
 import socket
-import threading
-import time
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 import httpx2
 import pytest
-import uvicorn
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.shared.exceptions import MCPError
 
-from tests.conftest import World
+from tests.conftest import World, serving
 from tms import mcp_server
 from tms.access import Role
 from tms.core.config import Settings
 from tms.core.errors import NotFound
-from tms.main import create_app
 
 INITIALIZE = {
     "jsonrpc": "2.0",
@@ -33,10 +29,12 @@ INITIALIZE = {
 ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 
-def make_token(world: World, project: int, name: str, kind: str = "agent") -> tuple[int, str]:
+def make_token(
+    world: World, project: int, name: str, kind: str = "agent", role: str = "viewer"
+) -> tuple[int, str]:
     response = world.client.post(
         f"/api/v1/projects/{project}/tokens",
-        json={"name": name, "kind": kind, "role": "viewer"},
+        json={"name": name, "kind": kind, "role": role},
         headers=world.login("boss"),
     )
     assert response.status_code == 201, response.text
@@ -99,16 +97,8 @@ def live_server(settings: Settings, world: World, monkeypatch: pytest.MonkeyPatc
                     raise NotFound(f"No such thing in {slug}.")
 
     monkeypatch.setattr(mcp_server, "feature_modules", lambda _: [Probe])
-    server = uvicorn.Server(uvicorn.Config(create_app(settings), port=0, log_level="warning"))
-    thread = threading.Thread(target=server.run)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started and time.monotonic() < deadline:
-        time.sleep(0.02)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}/mcp"
-    server.should_exit = True
-    thread.join(15)
+    with serving(settings) as url:
+        yield url
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
@@ -152,6 +142,9 @@ def test_service_errors_reach_the_client_from_tools_and_resources(
             httpx2.AsyncClient(headers=headers) as http,
             Client(streamable_http_client(live_server, http_client=http)) as client,
         ):
+            unknown = await client.call_tool("fail_tool", {"typo": 1})
+            assert unknown.is_error
+            assert "fail_tool has no argument typo." in unknown.content[0].text  # type: ignore[union-attr]
             result = await client.call_tool("fail_tool", {})
             assert result.is_error
             with pytest.raises(MCPError) as caught:

@@ -232,7 +232,7 @@ def test_every_v1_route_needs_a_caller(app: FastAPI, client: TestClient) -> None
 
 
 # A valid body for each project route that takes one. The next test asks for it.
-BODIES: dict[tuple[str, str], dict[str, str]] = {
+BODIES: dict[tuple[str, str], dict[str, object]] = {
     ("post", "/api/v1/projects/{project_id}/members"): {"email": "a@b.co", "role": "viewer"},
     ("patch", "/api/v1/projects/{project_id}/members/{user_id}"): {"role": "viewer"},
     ("post", "/api/v1/projects/{project_id}/tokens"): {
@@ -240,6 +240,8 @@ BODIES: dict[tuple[str, str], dict[str, str]] = {
         "kind": "ci",
         "role": "viewer",
     },
+    ("post", "/api/v1/projects/{project_id}/test-cases"): {"title": "Pay"},
+    ("patch", "/api/v1/projects/{project_id}/test-cases/{key}"): {"revision": 1},
 }
 
 
@@ -262,7 +264,7 @@ def test_every_project_route_turns_outsiders_away(app: FastAPI, world: World) ->
             message = response.json()["error"]["message"]
             assert message == "Project not found.", (method, path, message)
             checked += 1
-    assert checked >= 8
+    assert checked >= 17
     assert world.audit() == []
 
 

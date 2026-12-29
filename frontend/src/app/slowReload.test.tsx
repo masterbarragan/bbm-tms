@@ -111,7 +111,9 @@ test("a new user and a new project show at once", async () => {
     "GET /api/v1/users": once([ROOT]),
     "POST /api/v1/users": { status: 201, body: { ...ROOT, id: 10, name: "Bob", email: "bob@example.com" } },
     "POST /api/v1/projects": { status: 201, body: { id: 2, name: "App", slug: "app", role: "admin" } },
-    "GET /api/v1/projects/2/members": { body: [root] },
+    "GET /api/v1/projects/2/test-cases?archived=false&limit=50": {
+      body: { items: [], total: 0, next_cursor: null },
+    },
   });
   const { user } = openApp("/users", ROOT);
   await user.click(await screen.findByRole("button", { name: "New user" }));
@@ -124,6 +126,6 @@ test("a new user and a new project show at once", async () => {
   await user.click(screen.getByRole("link", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   await user.type(screen.getByLabelText("Name"), "App{Enter}");
-  expect(await screen.findByRole("cell", { name: "Root" })).toBeVisible();
+  expect(await screen.findByText("No test cases yet")).toBeVisible();
   expect(screen.getByLabelText("Project")).toHaveValue("app");
 });

@@ -1,4 +1,4 @@
-import { use, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { use, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { ApiError } from "../lib/api";
 import { FormContext } from "./Form";
 
@@ -56,6 +56,16 @@ export function TextField(props: Common & InputHTMLAttributes<HTMLInputElement>)
   return (
     <Wrapper {...wrapper}>
       <input {...control} />
+    </Wrapper>
+  );
+}
+
+/** For text of several lines. It grows with what is typed. */
+export function TextAreaField(props: Common & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const { wrapper, control } = useField(props);
+  return (
+    <Wrapper {...wrapper}>
+      <textarea rows={2} {...control} />
     </Wrapper>
   );
 }

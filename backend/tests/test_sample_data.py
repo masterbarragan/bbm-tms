@@ -1,7 +1,7 @@
 import sys
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from tests.conftest import PASSWORD, World
 from tms import __main__ as command_line
@@ -25,7 +25,7 @@ def counts(world: World) -> dict[str, int]:
 
 
 def test_seeding_gives_people_who_can_sign_in_with_different_roles(world: World) -> None:
-    assert len(seed(world)) == 8
+    assert len(seed(world)) == 10
     listed = {
         name: {
             project["slug"]: project["role"]
@@ -48,6 +48,60 @@ def test_seeding_again_adds_only_what_is_missing(world: World) -> None:
     assert seed(world) == []
     assert counts(world) == before
     assert before["projects"] == 3
+
+
+def sample_keys(world: World, name: str, slug: str) -> tuple[list[str], list[str]]:
+    """Keys in the normal list and in the archive."""
+    headers = world.login(name)
+    projects = world.client.get("/api/v1/projects", headers=headers).json()
+    project = next(item["id"] for item in projects if item["slug"] == slug)
+    url = f"/api/v1/projects/{project}/test-cases"
+    lists = [
+        world.client.get(f"{url}?archived={archived}", headers=headers).json()["items"]
+        for archived in ("false", "true")
+    ]
+    return [case["key"] for case in lists[0]], [case["key"] for case in lists[1]]
+
+
+def test_the_sample_projects_have_cases_with_history(world: World) -> None:
+    seed(world)
+    web, archived = sample_keys(world, "mia", "web-shop")
+    assert (len(web), len(archived)) == (11, 1)
+    assert "SHOP-T101" in web
+    assert sample_keys(world, "mia", "mobile-app") == (["TC-3", "TC-2", "TC-1"], [])
+    assert "TC-1" in web
+    with world.database.transaction() as session:
+        versions = session.execute(
+            text("SELECT current_version, count(*) FROM test_cases GROUP BY 1 ORDER BY 1")
+        ).all()
+    assert [tuple(row) for row in versions] == [(1, 13), (2, 1), (3, 1)]
+
+
+def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) -> None:
+    """Projects seeded before there were cases, whose members changed since."""
+    seed(world)
+    with world.database.transaction() as session:
+        session.execute(text("DELETE FROM test_case_versions"))
+        session.execute(text("DELETE FROM test_cases"))
+        session.execute(text("UPDATE projects SET last_case_number = 0"))
+        session.execute(text("DELETE FROM audit_logs"))
+        # Leo left both projects and Mia may only read.
+        leo = "(SELECT id FROM users WHERE email = 'leo@example.com')"
+        mia = "(SELECT id FROM users WHERE email = 'mia@example.com')"
+        session.execute(text(f"DELETE FROM project_members WHERE user_id = {leo}"))
+        session.execute(text(f"UPDATE project_members SET role = 'viewer' WHERE user_id = {mia}"))
+    assert seed(world) == ["12 test cases in Web shop", "3 test cases in Mobile app"]
+    assert len(sample_keys(world, "mia", "web-shop")[0]) == 11
+    assert seed(world) == []
+
+
+def test_seeding_skips_cases_when_nobody_may_write_them(world: World) -> None:
+    seed(world)
+    with world.database.transaction() as session:
+        session.execute(text("DELETE FROM test_case_versions"))
+        session.execute(text("DELETE FROM test_cases"))
+        session.execute(text("UPDATE project_members SET role = 'viewer'"))
+    assert seed(world) == []
 
 
 def test_seeding_needs_a_real_superadmin(world: World) -> None:

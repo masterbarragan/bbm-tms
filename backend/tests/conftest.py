@@ -1,14 +1,18 @@
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import uvicorn
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import select, text
+from sqlalchemy import Engine, event, select, text
 from sqlalchemy.engine import URL, make_url
 
 from tms.access import Role
@@ -160,6 +164,45 @@ class World:
     def audit(self) -> list[AuditLog]:
         with self.database.transaction() as session:
             return list(session.scalars(select(AuditLog).order_by(AuditLog.id)))
+
+
+@contextmanager
+def after_statement(number: int, change: Callable[[], object]) -> Iterator[Callable[[], bool]]:
+    """Runs `change` when the code under test has run `number` SQL statements.
+
+    That is exactly the moment another request can get in between, without luck.
+    Yields whether it happened: run it for 1, 2, 3 and so on until it did not.
+    """
+    count = 0
+
+    def note(*_: object) -> None:
+        nonlocal count
+        count += 1
+        if count == number:  # The statements of `change` itself only count further.
+            change()
+
+    event.listen(Engine, "after_cursor_execute", note)
+    try:
+        yield lambda: count >= number
+    finally:
+        event.remove(Engine, "after_cursor_execute", note)
+
+
+@contextmanager
+def serving(settings: Settings) -> Iterator[str]:
+    """The real app on a real port. Yields the address of its MCP server."""
+    server = uvicorn.Server(uvicorn.Config(create_app(settings), port=0, log_level="warning"))
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.02)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}/mcp"
+    finally:
+        server.should_exit = True
+        thread.join(15)
 
 
 @pytest.fixture

@@ -11,6 +11,9 @@ HTMLDialogElement.prototype.close = function () {
   this.open = false;
 };
 
+// jsdom does not lay out pages, so it cannot scroll them.
+window.scrollTo = () => undefined;
+
 afterEach(() => {
   cleanup();
   clearSession("signed-out");

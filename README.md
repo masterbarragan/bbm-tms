@@ -4,18 +4,21 @@
 
 A test management system for manual and automated testing, meant to replace Zephyr or Qase and to run on free hosting plans.
 
-> **Early development.** You can sign in and manage users, projects, members and API tokens. Test cases come next. It is not ready for a public deployment.
+> **Early development.** You can write and maintain test cases, but not search, import or run them yet. It is not ready for a public deployment.
 
 ## What works today
 
 - **Accounts:** email and password sign-in. A superadmin creates the users.
 - **Projects:** each project's data is only visible to its members.
+- **Test cases:** write cases with ordered steps, preconditions, a priority, a kind and a status. Keys are automatic (`TC-1`) or your own, such as the ones you have in Zephyr. Cases can be archived and restored, and one still at version 1 can be deleted by a QA lead or admin.
+- **Versions:** changing the title, preconditions or steps makes a new version. Earlier versions stay readable and never change.
+- **Safe editing:** if two people edit the same case, nobody's work is overwritten without a warning. Unsaved text comes back when a session expires.
 - **Roles:** viewer, QA engineer, QA lead and admin, set per project.
 - **API tokens:** for pipelines and AI agents. Each one works in a single project, is shown once and can be revoked.
 - **Audit log:** every change is recorded with who made it.
-- **MCP server:** AI agents can connect with a project token. It has no tools yet.
+- **MCP server:** AI agents connect with a project token to read, create, update and archive test cases. They cannot delete.
 
-Planned: test cases with versions, tags and search, shared steps, reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
+Planned: tags and search, shared steps, reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
 
 ## Run it on your computer
 
@@ -52,7 +55,7 @@ npm run dev
 
 **4. Sign in** at http://localhost:5173 with `SUPERADMIN_EMAIL` and `SUPERADMIN_PASSWORD` from `.env`.
 
-After a restart of your computer, run `docker compose up -d --wait` before steps 2 and 3.
+After a restart of your computer, run `docker compose up -d --wait` before steps 2 and 3. After getting a newer version of the project, run `uv sync` and `uv run alembic upgrade head` in `backend`, and `npm ci` in `frontend`.
 
 | Address | What it is |
 |---|---|
@@ -66,7 +69,7 @@ After a restart of your computer, run `docker compose up -d --wait` before steps
 Run these in `backend`. They refuse to touch a database on another machine.
 
 ```sh
-uv run python -m tms seed     # adds sample users, projects and tokens
+uv run python -m tms seed     # adds sample users, projects, tokens and test cases
 uv run python -m tms clear    # deletes everything except the superadmin
 ```
 

@@ -21,8 +21,16 @@ const isBadEmail = (control: Control) =>
   control.value.trim() !== "" &&
   !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(control.value.trim());
 
+/** `data-limit`, unlike `maxLength`, does not cut off pasted text without a word. */
+const isTooLong = (control: Control) =>
+  control.dataset.limit !== undefined && control.value.length > Number(control.dataset.limit);
+
 const isWrong = (control: Control) =>
-  !control.validity.valid || isTooShort(control) || isBlank(control) || isBadEmail(control);
+  !control.validity.valid ||
+  isTooShort(control) ||
+  isTooLong(control) ||
+  isBlank(control) ||
+  isBadEmail(control);
 
 /** Our own words, because the browser's are in its language and disappear. */
 function message(control: Control): string {
@@ -32,7 +40,13 @@ function message(control: Control): string {
     return "Enter a full email address, such as name@example.com.";
   }
   if (isTooShort(control)) return `Use at least ${control.minLength} characters.`;
-  if (validity.patternMismatch) return "This does not match the format described here.";
+  if (isTooLong(control)) {
+    const limit = Number(control.dataset.limit).toLocaleString("en");
+    return `Use at most ${limit} characters. This has ${control.value.length.toLocaleString("en")}.`;
+  }
+  if (validity.patternMismatch) {
+    return control.dataset.format ?? "This does not match the format described here.";
+  }
   return control.validationMessage;
 }
 

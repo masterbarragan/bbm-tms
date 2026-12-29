@@ -14,6 +14,9 @@ const API = {
   "GET /api/v1/projects/1/members": { body: MEMBERS_WEB },
   "GET /api/v1/projects/2/members": { body: MEMBERS_APP },
   "GET /api/v1/projects/1/tokens": { body: [] },
+  "GET /api/v1/projects/2/test-cases?archived=false&limit=50": {
+    body: { items: [], total: 0, next_cursor: null },
+  },
 };
 
 test("a signed-out visitor signs in and lands on the page they asked for", async () => {
@@ -78,8 +81,8 @@ test("the last project opens again at the next visit", async () => {
   fakeApi(API);
   localStorage.setItem("tms.last-project", "app");
   const { router } = openApp("/", ANA);
-  expect(await screen.findByRole("cell", { name: "Leo" })).toBeVisible();
-  expect(router.state.location.pathname).toBe("/p/app/members");
+  expect(await screen.findByText("No test cases yet")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/p/app/cases");
 });
 
 test("a project the user is not in looks like one that does not exist", async () => {
@@ -160,7 +163,7 @@ test("a superadmin creates a project and goes to it", async () => {
   expect(screen.getByLabelText("Slug")).toHaveValue("mobile-app");
   await expectAccessible(container);
   await user.click(screen.getByRole("button", { name: "Create project" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/p/mobile-app/members"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/p/mobile-app/cases"));
   expect(calls.find((c) => c.call === "POST /api/v1/projects")?.body).toEqual({
     name: "  Mobile & App!",
     slug: "mobile-app",
