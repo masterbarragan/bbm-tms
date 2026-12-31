@@ -11,13 +11,13 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 | S03 | Tags and search | S02 | done |
 | S04 | Shared steps | S02 | done |
 | S05 | Case reviews | S02 | done |
-| S06 | Import and export | S03 | spec |
-| S07 | Suites and plans | S03 | spec |
-| S08 | Cycles and execution runner | S04, S07 | spec |
-| S09 | Evidence | S08 | spec |
-| S10 | Automated reporting (SDK + pytest) | S09 | spec |
-| S11 | Traceability and RTM | S08 | spec |
-| S12 | Dashboards | S08 | spec |
+| S06 | Import and export | S03 | ready |
+| S07 | Suites and plans | S03 | ready |
+| S08 | Cycles and execution runner | S04, S07 | ready |
+| S09 | Evidence | S08 | ready |
+| S10 | Automated reporting (SDK + pytest) | S06, S09 | ready |
+| S11 | Traceability and RTM | S08 | ready |
+| S12 | Dashboards | S08 | ready |
 
 Slices whose needs are all `done` can run at the same time, each in its own worktree: S03, S04 and S05 first, then S06 and S07, then S09, S11 and S12.
 
@@ -179,7 +179,7 @@ An engineer marks a pytest test with a case key and CI results appear in the cyc
 
 A lead sees which requirements are covered and whether they pass.
 
-- **Data:** `traceability_links`.
+- **Data:** `requirements`, `traceability_links`.
 - **API:** link and unlink, `/reports/rtm` with CSV and JSON export.
 - **UI:** links on the case page, RTM matrix with coverage gaps.
 - **Accept when:**
@@ -203,14 +203,14 @@ A lead sees project health at a glance.
 
 Settle each one in the slice named, before building the part it affects.
 
-| Slice | Point | Answer (S01 settled 2026-12-28, the rest are suggestions) |
+| Slice | Point | Answer (S01 settled 2026-12-28) |
 |---|---|---|
 | S01 | Migrations are listed under both `backend/` and `infra/`. | Alembic, in `backend/migrations/` only. |
 | S01 | How users sign in is not specified. | Email and password, Argon2 hash, short-lived bearer token. |
 | S01 | Allowing all of `*.pages.dev` lets any Cloudflare Pages site call the API. | Allow only this project's own Pages hostname and its previews. |
 | S04 | "Edits show everywhere" conflicts with immutable versions. | Settled 2026-12-29: store the expanded step text in each case version. Editing a shared step makes a new version of every case that uses it. |
-| S09 | `evidence_ttl_days` is configurable, but the R2 rule is a fixed 60 days for the prefix. | Keep 60 days fixed and drop the setting until someone needs it. |
-| S10 | FastAPI's `GZipMiddleware` compresses responses only, so it will not unpack compressed SDK uploads. | Unpack request bodies in our own code, with a limit on the unpacked size. |
+| S09 | `evidence_ttl_days` is configurable, but the R2 rule is a fixed 60 days for the prefix. | Settled 2026-12-31: keep 60 days fixed and drop the setting until someone needs it. |
+| S10 | FastAPI's `GZipMiddleware` compresses responses only, so it will not unpack compressed SDK uploads. | Settled 2026-12-31: unpack gzip request bodies in our own code, with a limit on the unpacked size. |
 
 ## Pending fixes
 
