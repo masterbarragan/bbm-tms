@@ -11,4 +11,5 @@ export const projectRoutes = features.flatMap((feature) => feature.projectRoutes
 export const globalRoutes = features.flatMap((feature) => feature.globalRoutes ?? []);
 export const publicRoutes = features.flatMap((feature) => feature.publicRoutes ?? []);
 export const projectNav = features.flatMap((feature) => feature.projectNav ?? []).sort(byOrder);
+export const projectBar = features.flatMap((feature) => feature.projectBar ?? []);
 export const globalNav = features.flatMap((feature) => feature.globalNav ?? []).sort(byOrder);

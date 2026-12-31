@@ -146,3 +146,22 @@ The user approved the spec on 2026-12-29 and accepted all four suggestions:
 2. Deleting a tag in use is refused at first, and removes it from all cases after an explicit confirmation.
 3. Search ignores accents, with the extra `search_title` column.
 4. Whole words must match, without stemming. The last word may be unfinished.
+
+## Checked against the finished S02, 2026-12-29
+
+Nothing in this spec contradicts S02. Points that S02 settled later and that apply here:
+
+- Tags count as a detail, like the priority. "Replace with mine" keeps the latest saved tags unless the user changed them too. If both did, the message shows both lists first, and the user's wins.
+- Text kept after an expired session includes the tags.
+- MCP tools refuse arguments they do not know.
+- The message after saving a case also covers a change of tags only: saved, without a new version.
+
+## Feedback
+
+**2026-12-30:** "Fix them first", about the six minor problems P1 to P6 in `docs/uat/runs/S03-run-01.md`. All six are bugs, not new requirements, so the acceptance criteria stay as they are.
+
+**2026-12-30:** "Leave them for later", about the three minor problems P7 to P9 in `docs/uat/runs/S03-run-02.md`. They stay open and do not hold up this slice: the list can shift after a bulk change at 1024 px, nothing in view says that a change was refused after losing the role, and the message on the tags page is out of sight on a phone.
+
+## Checked by hand, 2026-12-30
+
+The user tried the tags field in their own browser, because test tools cannot operate the browser's own list (UAT-S03-08, step 2): "autocomplete from the browser offers the existing tags, if I write a new one, it creates a new one". Asked about the keyboard, they added: "arrow down and Enter picks the full tag". Both work.

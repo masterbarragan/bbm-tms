@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useState } from "react";
 import { flushSync } from "react-dom";
 import { TextAreaField } from "../../components/Field";
+import { useOneClick } from "../../lib/useOneClick";
 import type { Step } from "./api";
 
 export interface DraftStep extends Step {
@@ -23,26 +24,7 @@ export const isEmptyStep = ({ action, data, expected }: Step) => !(action + data
 /** Names of the fields of one step in the form. */
 export const stepField = (id: number, part: keyof Step) => `steps.${id}.${part}`;
 
-// The buttons are never really disabled. The second click of a double click can
-// land on one, and a disabled button swallows it: the guard below would not see
-// it, and the focus would be lost.
-const isOff = (control: HTMLElement) => control.getAttribute("aria-disabled") === "true";
-
-const DOUBLE_CLICK_MS = 500;
-const SAME_PLACE_PX = 5;
-
 const buttonId = (id: number, action: string) => `step-${id}-${action}`;
-
-/** Focuses the first of these ids or names that can take it. */
-function focusFirst(targets: string[]) {
-  for (const target of targets) {
-    const control = document.getElementById(target) ?? document.getElementsByName(target)[0];
-    if (control && !isOff(control)) {
-      control.focus();
-      return;
-    }
-  }
-}
 
 interface Props {
   steps: DraftStep[];
@@ -55,45 +37,7 @@ interface Props {
 export function StepsEditor({ steps, onChange, locked, error }: Props) {
   const [status, setStatus] = useState("");
   const isFull = steps.length >= MAX_STEPS;
-
-  const lastFocus = useRef<string[]>([]);
-  /** The last click, if it changed the steps. */
-  const lastClick = useRef<{ time: number; x: number; y: number } | null>(null);
-
-  /**
-   * A double click changes the steps once. They move and the page scrolls under
-   * the pointer, so the second click can hit another step, and even Save. That
-   * is why this looks at every click in the page before anything reacts to it.
-   * Not every browser counts a click on another button as the second one, so the
-   * time decides as well.
-   */
-  useEffect(() => {
-    function stopRepeat(event: globalThis.MouseEvent) {
-      const last = lastClick.current;
-      const { detail, timeStamp: time, clientX: x, clientY: y } = event;
-      const isRepeat =
-        last !== null &&
-        detail > 0 && // 0 is a click by keyboard. Each of those is meant.
-        Math.hypot(x - last.x, y - last.y) < SAME_PLACE_PX &&
-        (detail > 1 || time - last.time < DOUBLE_CLICK_MS);
-      lastClick.current = isRepeat ? { time, x, y } : null;
-      if (!isRepeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-      // The press took the focus along to the wrong place.
-      focusFirst(lastFocus.current);
-    }
-    window.addEventListener("click", stopRepeat, true);
-    return () => window.removeEventListener("click", stopRepeat, true);
-  }, []);
-
-  function changeOnce(event: MouseEvent<HTMLElement>, action: () => void) {
-    if (isOff(event.currentTarget)) return;
-    if (event.detail > 0) {
-      lastClick.current = { time: event.timeStamp, x: event.clientX, y: event.clientY };
-    }
-    action();
-  }
+  const { changeOnce, focusNext } = useOneClick();
 
   /** Shows the new order, then puts the focus where the user can go on. */
   function change(next: DraftStep[], message: string, focus: string[]) {
@@ -102,8 +46,7 @@ export function StepsEditor({ steps, onChange, locked, error }: Props) {
       onChange(next);
       setStatus(message);
     });
-    lastFocus.current = focus;
-    focusFirst(focus);
+    focusNext(focus);
   }
 
   function add(index: number) {

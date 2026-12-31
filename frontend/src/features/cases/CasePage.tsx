@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Page } from "../../components/Page";
@@ -21,6 +21,7 @@ import {
   versionsQuery,
   type TestCase,
 } from "./api";
+import { TagList } from "../tags/TagList";
 import { CaseContent, CaseLoadError } from "./CaseContent";
 
 export function CasePage() {
@@ -108,6 +109,10 @@ function CaseView({ item }: { item: TestCase }) {
         <Fact name="Kind" value={KIND_LABELS[item.kind]} />
         <Fact name="Status" value={STATUS_LABELS[item.status]} />
         <Fact name="Version" value={String(item.version)} />
+        <Fact
+          name="Tags"
+          value={item.tags.length > 0 ? <TagList tags={item.tags} linked /> : "No tags"}
+        />
         <Fact name="Created" value={`${formatDateTime(item.created_at)} by ${item.created_by}`} />
         <Fact
           name="Last change"
@@ -129,7 +134,7 @@ function CaseView({ item }: { item: TestCase }) {
   );
 }
 
-function Fact({ name, value }: { name: string; value: string }) {
+function Fact({ name, value }: { name: string; value: ReactNode }) {
   return (
     <div>
       <dt>{name}</dt>

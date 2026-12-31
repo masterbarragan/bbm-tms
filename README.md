@@ -4,7 +4,7 @@
 
 A test management system for manual and automated testing, meant to replace Zephyr or Qase and to run on free hosting plans.
 
-> **Early development.** You can write and maintain test cases, but not search, import or run them yet. It is not ready for a public deployment.
+> **Early development.** You can write, tag and find test cases, but not import or run them yet. It is not ready for a public deployment.
 
 ## What works today
 
@@ -12,13 +12,16 @@ A test management system for manual and automated testing, meant to replace Zeph
 - **Projects:** each project's data is only visible to its members.
 - **Test cases:** write cases with ordered steps, preconditions, a priority, a kind and a status. Keys are automatic (`TC-1`) or your own, such as the ones you have in Zephyr. Cases can be archived and restored, and one still at version 1 can be deleted by a QA lead or admin.
 - **Versions:** changing the title, preconditions or steps makes a new version. Earlier versions stay readable and never change.
+- **Search:** find a case by its key, by words from its title, preconditions or steps, or by a mistyped title. Accents do not matter. Filter by tags, priority, kind and status, sort the list, and share it as a link.
+- **Quick search:** `Ctrl+K` (`Cmd+K` on a Mac) finds and opens a case from any page of a project.
+- **Tags:** tag one case, or up to 500 at once. A QA lead or admin renames and deletes tags for the whole project.
 - **Safe editing:** if two people edit the same case, nobody's work is overwritten without a warning. Unsaved text comes back when a session expires.
 - **Roles:** viewer, QA engineer, QA lead and admin, set per project.
 - **API tokens:** for pipelines and AI agents. Each one works in a single project, is shown once and can be revoked.
 - **Audit log:** every change is recorded with who made it.
-- **MCP server:** AI agents connect with a project token to read, create, update and archive test cases. They cannot delete.
+- **MCP server:** AI agents connect with a project token to search, read, create, update, tag and archive test cases, and to list the tags. They cannot delete.
 
-Planned: tags and search, shared steps, reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
+Planned: shared steps, reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
 
 ## Run it on your computer
 
@@ -69,7 +72,7 @@ After a restart of your computer, run `docker compose up -d --wait` before steps
 Run these in `backend`. They refuse to touch a database on another machine.
 
 ```sh
-uv run python -m tms seed     # adds sample users, projects, tokens and test cases
+uv run python -m tms seed     # adds sample users, projects, tokens, test cases and tags
 uv run python -m tms clear    # deletes everything except the superadmin
 ```
 
@@ -77,7 +80,7 @@ uv run python -m tms clear    # deletes everything except the superadmin
 
 ## Run the checks
 
-The database must be running. The tests use their own database, not the one with your data.
+The database must be running. The tests use their own databases, not the one with your data.
 
 ```sh
 cd backend

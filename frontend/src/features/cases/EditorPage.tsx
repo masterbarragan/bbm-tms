@@ -22,17 +22,22 @@ import {
   PRIORITY_LABELS,
   STATUS_LABELS,
   casesUrl,
+  isSameDetail,
   loadCase,
   useUpdateCases,
   type Detail,
   type TestCase,
 } from "./api";
+import { TagPicker } from "../tags/TagPicker";
+import { withTyped } from "../tags/api";
 import { CaseLoadError } from "./CaseContent";
 import { ConflictPanel } from "./ConflictPanel";
 import { StepsEditor, isEmptyStep, newStep, stepField, type DraftStep } from "./StepsEditor";
 
-interface Values extends Pick<TestCase, "title" | "preconditions" | "priority" | "kind" | "status"> {
+interface Values extends Pick<TestCase, "title" | "preconditions" | Detail> {
   key: string;
+  /** Typed, but not added to `tags` yet. It counts when saving. */
+  tagText: string;
   steps: DraftStep[];
 }
 
@@ -63,6 +68,8 @@ const emptyValues = (): Values => ({
   priority: "medium",
   kind: "manual",
   status: "draft",
+  tags: [],
+  tagText: "",
 });
 
 const valuesOf = (item: TestCase): Values => ({
@@ -73,14 +80,22 @@ const valuesOf = (item: TestCase): Values => ({
   priority: item.priority,
   kind: item.kind,
   status: item.status,
+  tags: item.tags,
+  tagText: "",
+});
+
+/** The details as they would be saved now. */
+const detailsOf = (values: Values): Pick<TestCase, Detail> => ({
+  priority: values.priority,
+  kind: values.kind,
+  status: values.status,
+  tags: withTyped(values.tags, values.tagText).sort(),
 });
 
 const toSave = (values: Values) => ({
   title: values.title,
   preconditions: values.preconditions,
-  priority: values.priority,
-  kind: values.kind,
-  status: values.status,
+  ...detailsOf(values),
   steps: values.steps
     .filter((step) => !isEmptyStep(step))
     .map(({ action, data, expected }) => ({ action, data, expected })),
@@ -189,12 +204,13 @@ function EditCase({ loaded }: { loaded: TestCase }) {
   );
 }
 
-/** The server counts the steps it got. Here each step goes by its own id. */
+/** The server counts the steps and tags it got. Here each step goes by its own id. */
 function namedByStep(error: unknown, sent: DraftStep[]) {
   if (!(error instanceof ApiError)) return error;
   const details = error.details.map((detail) => {
     const [list, index, part] = detail.field.split(".");
     const step = list === "steps" ? sent[Number(index)] : undefined;
+    if (list === "tags") return { ...detail, field: "tags" };
     return step && part ? { ...detail, field: `steps.${step.id}.${part}` } : detail;
   });
   return new ApiError(error.status, error.code, error.message, details);
@@ -204,7 +220,14 @@ function CaseForm({ start }: { start: TestCase | null }) {
   const project = useProject();
   const [userId] = useState(useSession()?.user.id ?? 0);
   const place = `${project.id}.${start?.key ?? "new"}`;
-  const [draft] = useState(() => readDraft<Draft>(userId, place));
+  const [draft] = useState(() => {
+    const kept = readDraft<Draft>(userId, place);
+    if (!kept) return null;
+    // It may be from before test cases had tags.
+    const tags = start?.tags ?? [];
+    const complete = (old: Values): Values => ({ ...old, tags: old.tags ?? tags, tagText: old.tagText ?? "" });
+    return { ...kept, started: complete(kept.started), values: complete(kept.values) };
+  });
   /**
    * The content the user started from, with the latest details known here. A
    * detail the user left alone follows them in `values`.
@@ -236,14 +259,15 @@ function CaseForm({ start }: { start: TestCase | null }) {
 
   /** Someone else saved first. Content is never merged, so all typed text stays. */
   function meet(theirs: TestCase) {
-    const isOwn = (name: Detail) => own.includes(name) || values[name] !== started[name];
+    const [mine, before] = [detailsOf(values), detailsOf(started)];
+    const isOwn = (name: Detail) => own.includes(name) || !isSameDetail(mine, before, name);
     const latest = pickDetails(theirs, DETAILS.filter((name) => !isOwn(name)));
     setOwn(DETAILS.filter(isOwn));
     setChanged(
-      DETAILS.filter((name) => changed.includes(name) || theirs[name] !== started[name]),
+      DETAILS.filter((name) => changed.includes(name) || !isSameDetail(theirs, before, name)),
     );
-    setStarted((before) => ({ ...before, ...pickDetails(theirs, [...DETAILS]) }));
-    setValues((before) => ({ ...before, ...latest }));
+    setStarted((old) => ({ ...old, ...pickDetails(theirs, [...DETAILS]) }));
+    setValues((old) => ({ ...old, ...latest }));
     setConflict(theirs);
   }
 
@@ -319,8 +343,10 @@ function CaseForm({ start }: { start: TestCase | null }) {
     disabled: save.isPending,
     error: save.error,
   });
+  const mine = detailsOf(values);
   const fields = [
     "key",
+    "tags",
     "title",
     "preconditions",
     "priority",
@@ -360,6 +386,19 @@ function CaseForm({ start }: { start: TestCase | null }) {
           <Options labels={STATUS_LABELS} />
         </SelectField>
       </div>
+      <TagPicker
+        label="Tags (optional)"
+        hint="Such as smoke or payments. Type one and press Enter. A change of tags makes no new version."
+        name="tags"
+        tags={values.tags}
+        text={values.tagText}
+        onChange={(tags, tagText) => {
+          setValues((before) => ({ ...before, tags, tagText }));
+          if (conflict) setOwn((before) => [...new Set([...before, "tags" as const])]);
+        }}
+        locked={save.isPending}
+        error={save.error}
+      />
       <TextAreaField
         label="Preconditions (optional)"
         hint="What has to be ready before the first step."
@@ -376,8 +415,8 @@ function CaseForm({ start }: { start: TestCase | null }) {
         <ConflictPanel
           theirs={conflict}
           followed={changed.filter((name) => !own.includes(name))}
-          replaced={changed.filter((name) => conflict[name] !== values[name])}
-          mine={values}
+          replaced={changed.filter((name) => !isSameDetail(conflict, mine, name))}
+          mine={mine}
           base={base}
           onReplace={() => replaceTheirs(conflict)}
           onRestored={(restored, onlyArchived) => {

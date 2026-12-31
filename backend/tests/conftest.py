@@ -1,14 +1,17 @@
+import os
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from argon2 import PasswordHasher
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,11 +25,11 @@ from tms.core.db import Base, Database, create_database
 from tms.features.accounts.models import User
 from tms.features.projects.models import Project, ProjectMember
 from tms.main import create_app
-from tms.passwords import hash_password
 
 BACKEND = Path(__file__).resolve().parent.parent
 PASSWORD = "correct horse battery"
-PASSWORD_HASH = hash_password(PASSWORD)
+# The app checks it as any other, but with the least work: nearly every test signs in four people.
+PASSWORD_HASH = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(PASSWORD)
 
 
 def alembic_config(url: str) -> Config:
@@ -64,10 +67,13 @@ def database_url(suffix: str) -> str:
         base = base.set(database=f"{database_name(development)}_test")
     else:
         raise RuntimeError("Set DATABASE_URL or TEST_DATABASE_URL")
-    name = f"{base.database}{suffix}"
+    # Tests that run side by side each have their own.
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    names = [f"{base.database}{suffix}", *([f"{base.database}{suffix}_{worker}"] if worker else [])]
+    name = names[-1]
     # Compare names only. One server can be written in many ways, so the same
     # name counts as the same database wherever it seems to be.
-    if development and name == database_name(development):
+    if development and database_name(development) in names:
         raise RuntimeError("The tests would drop the database in DATABASE_URL")
     if len(name.encode()) > 63:
         raise RuntimeError("PostgreSQL would cut this test database name short")
@@ -208,3 +214,66 @@ def serving(settings: Settings) -> Iterator[str]:
 @pytest.fixture
 def world(client: TestClient, database: Database) -> World:
     return World(client, database)
+
+
+class Shop:
+    """The project of the spec's examples, and calls to its test cases by name."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.id = world.project(
+            "web-shop",
+            boss=Role.ADMIN,
+            leo=Role.QA_LEAD,
+            mia=Role.QA_ENGINEER,
+            sam=Role.VIEWER,
+        )
+        self.project_url = f"/api/v1/projects/{self.id}"
+        self.url = f"{self.project_url}/test-cases"
+        self.headers = {name: world.login(name) for name in ("boss", "leo", "mia", "sam")}
+
+    def url_of(self, path: str) -> str:
+        return self.project_url + path[3:] if path.startswith("/../") else self.url + path
+
+    def call(
+        self, name: str, method: str, path: str = "", body: object = None, status: int = 200
+    ) -> Any:
+        response = self.world.client.request(
+            method, self.url_of(path), json=body, headers=self.headers[name]
+        )
+        assert response.status_code == status, response.text
+        return response.json() if response.content else None
+
+    def tags(
+        self, name: str, method: str = "GET", path: str = "", body: object = None, status: int = 200
+    ) -> Any:
+        return self.call(name, method, f"/../tags{path}", body, status)
+
+    def create(self, name: str = "mia", **fields: object) -> Any:
+        return self.call(name, "POST", body={"title": "Pay"} | fields, status=201)
+
+    def error(self, name: str, method: str, path: str, body: object, status: int) -> Any:
+        return self.call(name, method, path, body, status)["error"]
+
+    def actions(self) -> list[str]:
+        return [row.action.removeprefix("test_case.") for row in self.world.audit()]
+
+
+@pytest.fixture
+def shop(world: World) -> Shop:
+    return Shop(world)
+
+
+def wait_until_blocked(shop: Shop) -> None:
+    """Until one of our connections waits for a lock that another one holds."""
+    query = text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with shop.world.database.transaction() as session:
+            if session.scalar(query):
+                return
+        time.sleep(0.02)
+    raise AssertionError("The second transaction did not wait for the first")

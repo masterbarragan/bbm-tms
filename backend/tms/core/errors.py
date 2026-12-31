@@ -52,6 +52,13 @@ class StaleRevision(Conflict):
     code = "stale_revision"
 
 
+class Invalid(AppError):
+    """For rules that need more than the field itself. The schemas check the rest."""
+
+    status = 422
+    code = "validation_error"
+
+
 class TooManyRequests(AppError):
     status = 429
     code = "too_many_requests"

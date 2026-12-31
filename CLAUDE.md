@@ -90,7 +90,7 @@ cd backend
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest                             # makes its own <database>_test
+uv run pytest                             # side by side, on its own <database>_test_gw0 and so on
 cd ../frontend
 npm run lint
 npm run typecheck
@@ -108,12 +108,14 @@ uv run --directory backend python -m tms create-db
 ## Adding a feature
 
 - **Backend:** a package in `backend/tms/features/` with `models.py`, `routes.py` (`router`) and `mcp.py` (`register`). They are found by name, with nothing to register.
-- **Service calls:** start with `open_project(session, principal, project_id, needed_role)` from `tms/access.py`, and call `audit.record` for each change. Services flush and never commit: the API route or `mcp_call` owns the transaction. Give an `AppError` a `field`, and the form shows its message under that field.
+- **Service calls:** start with `open_project(session, principal, project_id, needed_role)` from `tms/access.py`, or with `lock_project` (see Locks), and call `audit.record` for each change. Services flush and never commit: the API route or `mcp_call` owns the transaction. Give an `AppError` a `field`, and the form shows its message under that field.
 - **Editing:** when two people can edit the same thing, lock its row, compare `revision` and raise `StaleRevision`, as `update_case` does. Show who made a change with `actor_names` from `tms/actors.py`.
+- **Locks:** the project first, with `lock_project` in `tms/access.py`, which checks the role again after waiting and whose text gives the whole order. Then test cases by id. After waiting for any other lock, call `check_again`. Never ask for the project while holding a case. Whatever changes tags, or which cases have them, takes the project lock.
+- **Search:** what changes the title, preconditions or steps of a case also writes `search_columns`. Whatever changes the tags of a case raises its `revision`, without a new version.
 - **Reads:** what has to fit together in one answer is read with one statement, because another request can save or delete between two. `after_statement` in `backend/tests/conftest.py` tests that.
 - **MCP tools:** arguments a tool does not have are refused for every tool in `tms/mcp_server.py`. Put `extra="forbid"` on models nested in arguments, which it does not check.
 - **Migration:** one file, revision id `s02` and so on. When two slices land in parallel, the second one points its `down_revision` at the first before it merges.
-- **Frontend:** a folder in `frontend/src/features/` whose `feature.tsx` exports routes and menu items. Start project query keys with `projectKey(project, ...)`. Use `<Form>` instead of `<form>`, and return `mutateAsync(...)` from its `onSubmit`, so a double click sends one request. Put `required`, `type` and `pattern` on `TextField`, `TextAreaField` and `SelectField`: `<Form>` checks them and shows the message under the field. Give a `pattern` its own message with `data-format`, and limit long text with `data-limit`, because `maxLength` cuts off pasted text without a word. A project opens on `cases`. After a change, call `useUpdateList` from `onSuccess` and never await a reload.
+- **Frontend:** a folder in `frontend/src/features/` whose `feature.tsx` exports routes and menu items. Start project query keys with `projectKey(project, ...)`. Use `<Form>` instead of `<form>`, and return `mutateAsync(...)` from its `onSubmit`, so a double click sends one request. Put `required`, `type` and `pattern` on `TextField`, `TextAreaField` and `SelectField`: `<Form>` checks them and shows the message under the field. Give a `pattern` its own message with `data-format`, and limit long text with `data-limit`, because `maxLength` cuts off pasted text without a word. A project opens on `cases`. `projectBar` puts something in the top bar of every project page. Buttons that add, move or remove items in a list use `useOneClick`. After a change, call `useUpdateList` from `onSuccess` and never await a reload.
 - **Long forms:** ask before leaving with `<ConfirmLeave>`, and keep the text over an expired session with `useKeepDraft` from `src/lib/draft.ts`.
 - **Project routes with a body:** add a valid body to `BODIES` in `backend/tests/test_platform.py`. The test there calls every `{project_id}` route as an outsider.
 - **Roles:** when a feature gives a role new rights, update `ROLE_ABILITIES` in `frontend/src/lib/roles.ts`. It explains the roles wherever one is chosen, for members and tokens alike.

@@ -1,4 +1,6 @@
+import type { ComponentType } from "react";
 import type { RouteObject } from "react-router";
+import type { Project } from "../lib/projects";
 import type { Role } from "../lib/roles";
 
 export interface NavItem {
@@ -20,6 +22,8 @@ export interface Feature {
   /** Pages under /p/:projectSlug. They can call useProject(). */
   projectRoutes?: RouteObject[];
   projectNav?: NavItem[];
+  /** For the top bar of every project page. It is outside the page, so useProject() fails there. */
+  projectBar?: ComponentType<{ project: Project }>;
   /** Pages inside the shell that do not belong to a project. */
   globalRoutes?: RouteObject[];
   globalNav?: NavItem[];

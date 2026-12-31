@@ -24,11 +24,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 
-from tms.access import API_TOKEN_PREFIX, TokenPrincipal, authenticate_token
+from tms.access import API_TOKEN_PREFIX, TokenPrincipal, authenticate_token, open_project
 from tms.core.config import Settings
 from tms.core.db import Database
-from tms.core.errors import UNSTORABLE, AppError, Unauthorized, error_response
+from tms.core.errors import UNSTORABLE, AppError, NotFound, Unauthorized, error_response
 from tms.core.registry import feature_modules
+from tms.features.projects.models import Project
 
 
 class StrictMCPServer(MCPServer[Any]):
@@ -123,3 +124,11 @@ def mcp_call(ctx: Context[Any, Any]) -> Iterator[tuple[Session, TokenPrincipal]]
         raise ResourceError(f"{exc.code}: {exc.message}") from exc
     except DataError as exc:
         raise ResourceError(f"validation_error: {UNSTORABLE}") from exc
+
+
+def own_project(session: Session, principal: TokenPrincipal, slug: str) -> Project:
+    """The project of the token, if a resource address names that one."""
+    project = open_project(session, principal, principal.project_id).project
+    if project.slug != slug:
+        raise NotFound("Project not found.")
+    return project

@@ -1,19 +1,28 @@
 import { queryOptions, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { request } from "../../lib/api";
 import { projectKey, useProject, type Project } from "../../lib/projects";
+import { tagsQuery } from "../tags/api";
 
 export const PRIORITY_LABELS = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
 export const KIND_LABELS = { manual: "Manual", automated: "Automated" };
 export const STATUS_LABELS = { draft: "Draft", active: "Active" };
 
 /** What a new version does not keep: only the latest value is stored. */
-export const DETAILS = ["priority", "kind", "status"] as const;
+export const DETAILS = ["priority", "kind", "status", "tags"] as const;
 export type Detail = (typeof DETAILS)[number];
 
 export function detailLabel(item: Pick<CaseSummary, Detail>, name: Detail) {
+  if (name === "tags") return [...item.tags].sort().join(", ") || "none";
   if (name === "priority") return PRIORITY_LABELS[item.priority];
   return name === "kind" ? KIND_LABELS[item.kind] : STATUS_LABELS[item.status];
 }
+
+/** The order of the tags says nothing. */
+export const isSameDetail = (
+  a: Pick<CaseSummary, Detail>,
+  b: Pick<CaseSummary, Detail>,
+  name: Detail,
+) => detailLabel(a, name) === detailLabel(b, name);
 
 export interface Step {
   action: string;
@@ -27,6 +36,7 @@ export interface CaseSummary {
   priority: keyof typeof PRIORITY_LABELS;
   kind: keyof typeof KIND_LABELS;
   status: keyof typeof STATUS_LABELS;
+  tags: string[];
   is_archived: boolean;
   /** Counts changes to the content. People see this one. */
   version: number;
@@ -99,9 +109,16 @@ export function useUpdateCases() {
   const show = (saved: TestCase) => {
     queryClient.setQueryData(caseQuery(project, saved.key).queryKey, saved);
     void queryClient.invalidateQueries({ queryKey: caseKey(project, saved.key) });
+    // It may have brought a new one, and the numbers of cases change.
+    void queryClient.invalidateQueries({ queryKey: tagsQuery(project).queryKey });
   };
   /** The lists load again when they are opened: a case came, went or moved. */
   const forgetLists = () => queryClient.removeQueries({ queryKey: listKey(project) });
+  const reloadAll = () => {
+    for (const name of ["case-list", "case", "tags"]) {
+      void queryClient.invalidateQueries({ queryKey: projectKey(project, name) });
+    }
+  };
   return {
     changed(saved: TestCase) {
       show(saved);
@@ -118,6 +135,28 @@ export function useUpdateCases() {
       );
       void queryClient.invalidateQueries({ queryKey: listKey(project) });
     },
+    /** Many cases at once. */
+    tagged(keys: string[], add: string[], remove: string[]) {
+      const changed = new Set(keys);
+      const tagsAfter = (tags: string[]) =>
+        [...new Set([...tags, ...add])].filter((tag) => !remove.includes(tag)).sort();
+      queryClient.setQueriesData<InfiniteData<CaseList>>(
+        { queryKey: listKey(project) },
+        (list) =>
+          list && {
+            ...list,
+            pages: list.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) =>
+                changed.has(item.key) ? { ...item, tags: tagsAfter(item.tags) } : item,
+              ),
+            })),
+          },
+      );
+      reloadAll();
+    },
+    /** When what is on screen may be out of date. */
+    reloadAll,
     /** For a case that is new, archived or restored. */
     moved(saved: TestCase) {
       show(saved);

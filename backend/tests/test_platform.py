@@ -242,6 +242,12 @@ BODIES: dict[tuple[str, str], dict[str, object]] = {
     },
     ("post", "/api/v1/projects/{project_id}/test-cases"): {"title": "Pay"},
     ("patch", "/api/v1/projects/{project_id}/test-cases/{key}"): {"revision": 1},
+    ("post", "/api/v1/projects/{project_id}/test-cases/bulk-tags"): {
+        "keys": ["TC-1"],
+        "add": ["smoke"],
+    },
+    ("post", "/api/v1/projects/{project_id}/tags"): {"name": "smoke"},
+    ("patch", "/api/v1/projects/{project_id}/tags/{tag_id}"): {"name": "smoke"},
 }
 
 
@@ -264,7 +270,7 @@ def test_every_project_route_turns_outsiders_away(app: FastAPI, world: World) ->
             message = response.json()["error"]["message"]
             assert message == "Project not found.", (method, path, message)
             checked += 1
-    assert checked >= 17
+    assert checked >= 23
     assert world.audit() == []
 
 
@@ -289,24 +295,39 @@ DEV = "postgresql://tms:p@127.0.0.1:55432/"
         (None, None, None),
     ],
 )
+@pytest.mark.parametrize("worker", [None, "gw1"])
 def test_the_tests_only_ever_drop_a_test_database(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     development: str | None,
     for_tests: str | None,
     expected: str | None,
+    worker: str | None,
 ) -> None:
     lines = {"DATABASE_URL": development, "TEST_DATABASE_URL": for_tests}
     dotenv = tmp_path / ".env"
     dotenv.write_text("".join(f"{k}={v}\n" for k, v in lines.items() if v), encoding="utf-8")
     for name in lines:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    if worker:
+        monkeypatch.setenv("PYTEST_XDIST_WORKER", worker)
     monkeypatch.setitem(DatabaseSettings.model_config, "env_file", dotenv)
     if expected is None:
         with pytest.raises(RuntimeError):
             database_url("")
     else:
-        assert make_url(database_url("_x")).database == f"{expected}_x"
+        assert make_url(database_url("_x")).database == f"{expected}_x{'_gw1' if worker else ''}"
+
+
+def test_a_second_process_does_not_drop_the_development_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", DEV + "dev_test_gw1")
+    monkeypatch.setenv("TEST_DATABASE_URL", DEV + "dev_test")
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
+    with pytest.raises(RuntimeError, match="would drop"):
+        database_url("")
 
 
 def test_a_worktree_never_shares_a_database_or_port() -> None:
