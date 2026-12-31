@@ -185,9 +185,31 @@ class SharedStepInCase(BaseModel):
     steps: list[Step]
 
 
+ReviewStatus = Literal["none", "pending", "changes_requested", "approved"]
+
+
+class CaseReview(BaseModel):
+    """Where the review of a case stands."""
+
+    status: ReviewStatus
+    """`approved` is always about the current version."""
+    approved_version: int | None
+    """The last approved version. The case may have changed since."""
+    approved_by: str | None
+    approved_at: datetime | None
+    approved_by_author: bool
+    """The approver also saved that version."""
+    submitted_by: str | None
+    """This and the next one only while it is waiting."""
+    submitted_at: datetime | None
+    has_history: bool
+    """Something is in its reviews, even if only a comment. It can no longer be deleted."""
+
+
 class CaseOut(CaseSummary):
     preconditions: str
     steps: list[Step | SharedStepInCase]
+    review: CaseReview
 
 
 SearchText = Annotated[

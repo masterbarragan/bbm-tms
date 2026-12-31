@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from tests.conftest import Shop, after_statement, wait_until_blocked
 from tests.test_mcp import make_token
 from tms.access import Role, UserPrincipal
-from tms.core.errors import AppError, Conflict, NotFound, StaleRevision
+from tms.core.errors import AppError, CaseNotFound, Conflict, StaleRevision
 from tms.features.accounts.models import User
 from tms.features.cases import service
 from tms.features.cases.schemas import CaseCreate, CaseUpdate
@@ -41,6 +41,16 @@ def test_a_new_case_gets_the_next_key_and_keeps_its_steps_in_order(shop: Shop) -
         "created_at": "",
         "updated_by": "Mia",
         "updated_at": "",
+        "review": {
+            "status": "none",
+            "approved_version": None,
+            "approved_by": None,
+            "approved_at": None,
+            "approved_by_author": False,
+            "submitted_by": None,
+            "submitted_at": None,
+            "has_history": False,
+        },
     }
     assert shop.create()["key"] == "TC-2"
     assert shop.call("sam", "GET", "/tc-1") == case
@@ -291,8 +301,8 @@ def at_the_same_moment(shop: Shop, first: Change, second: Change) -> AppError | 
         (_update, _update, StaleRevision),
         (_update, _delete, Conflict),
         (_archive, _update, Conflict),
-        (_delete, _update, NotFound),
-        (_delete, _archive, NotFound),
+        (_delete, _update, CaseNotFound),
+        (_delete, _archive, CaseNotFound),
     ],
 )
 def test_the_second_of_two_changes_sees_the_first_and_is_refused(

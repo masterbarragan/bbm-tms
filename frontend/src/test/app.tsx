@@ -20,6 +20,24 @@ export const apiError = (
   code = "test",
 ) => ({ status, body: { error: { code, message, details } } });
 
+/** The `review` of a case that nobody submitted. */
+export const NOT_REVIEWED = {
+  status: "none",
+  approved_version: null,
+  approved_by: null,
+  approved_at: null,
+  approved_by_author: false,
+  submitted_by: null,
+  submitted_at: null,
+  has_history: false,
+};
+
+/** Reviews are part of every project page and every case. Tests about other things have none. */
+const NO_REVIEWS: [RegExp, unknown][] = [
+  [/^GET .*\/reviews\/queue\?limit=(1|50)$/, { items: [], total: 0, next_cursor: null }],
+  [/^GET .*\/test-cases\/[^/]+\/reviews$/, []],
+];
+
 /** Replaces fetch. Keys look like "GET /api/v1/projects". Unknown calls fail the test. */
 export function fakeApi(handlers: Record<string, Handler>) {
   const all: Record<string, Handler> = { "GET /health": { body: { status: "ok" } }, ...handlers };
@@ -28,6 +46,8 @@ export function fakeApi(handlers: Record<string, Handler>) {
     const call = `${init.method ?? "GET"} ${url.replace("http://api.test", "")}`;
     const body: unknown = init.body ? JSON.parse(init.body as string) : undefined;
     const headers = init.headers as Record<string, string> | undefined;
+    const none = NO_REVIEWS.find(([pattern]) => pattern.test(call));
+    if (none && !(call in all)) return new Response(JSON.stringify(none[1]));
     calls.push({ call, body, token: headers?.Authorization });
     // Ends a request loop, so the test that caused it fails instead of hanging.
     if (calls.length > 100) return new Promise<Response>(() => undefined);

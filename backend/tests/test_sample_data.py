@@ -66,7 +66,7 @@ def sample_keys(world: World, name: str, slug: str) -> tuple[list[str], list[str
 def test_the_sample_projects_have_cases_with_history(world: World) -> None:
     seed(world)
     web, archived = sample_keys(world, "mia", "web-shop")
-    assert (len(web), len(archived)) == (16, 1)
+    assert (len(web), len(archived)) == (21, 1)
     assert "SHOP-T101" in web
     assert sample_keys(world, "mia", "mobile-app") == (["TC-3", "TC-2", "TC-1"], [])
     assert "TC-1" in web
@@ -74,7 +74,7 @@ def test_the_sample_projects_have_cases_with_history(world: World) -> None:
         versions = session.execute(
             text("SELECT current_version, count(*) FROM test_cases GROUP BY 1 ORDER BY 1")
         ).all()
-    assert [tuple(row) for row in versions] == [(1, 18), (2, 1), (3, 1)]
+    assert [tuple(row) for row in versions] == [(1, 21), (2, 3), (3, 1)]
 
 
 def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) -> None:
@@ -89,8 +89,8 @@ def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) ->
         mia = "(SELECT id FROM users WHERE email = 'mia@example.com')"
         session.execute(text(f"DELETE FROM project_members WHERE user_id = {leo}"))
         session.execute(text(f"UPDATE project_members SET role = 'viewer' WHERE user_id = {mia}"))
-    assert seed(world) == ["17 test cases in Web shop", "3 test cases in Mobile app"]
-    assert len(sample_keys(world, "mia", "web-shop")[0]) == 16
+    assert seed(world) == ["22 test cases in Web shop", "3 test cases in Mobile app"]
+    assert len(sample_keys(world, "mia", "web-shop")[0]) == 21
     assert seed(world) == []
 
 
@@ -123,7 +123,10 @@ def forget_cases(world: World, which: str) -> None:
     """The cases that this query finds were never there."""
     with world.database.transaction() as session:
         found = {"ids": list(session.scalars(text(which)))}
-        for table in ("test_case_tags", "test_case_versions"):
+        # Reviews are never deleted, so there is no other way to be without them.
+        never = "ALTER TABLE test_case_reviews {} TRIGGER test_case_reviews_never_change"
+        session.execute(text(never.format("DISABLE")))
+        for table in ("test_case_reviews", "test_case_tags", "test_case_versions"):
             session.execute(text(f"DELETE FROM {table} WHERE test_case_id = ANY(:ids)"), found)
         session.execute(
             text(
@@ -133,10 +136,17 @@ def forget_cases(world: World, which: str) -> None:
             found,
         )
         session.execute(text("DELETE FROM test_cases WHERE id = ANY(:ids)"), found)
+        session.execute(text(never.format("ENABLE")))
+
+
+def make_it_look_like_s04(world: World) -> None:
+    """The sample data as S04 left it: no reviews, and not the cases that have them."""
+    forget_cases(world, "SELECT test_case_id FROM test_case_reviews")
 
 
 def make_it_look_like_s03(world: World) -> None:
-    """The sample data as S03 left it: no shared steps, and not the cases that use them."""
+    """The sample data as S03 left it: no shared steps either, nor the cases that use them."""
+    make_it_look_like_s04(world)
     forget_cases(world, USING)
     with world.database.transaction() as session:
         session.execute(text("DELETE FROM shared_steps"))
@@ -179,7 +189,7 @@ def test_sample_cases_from_before_get_tags_and_changes_of_a_user_stay(world: Wor
     own = world.client.post(url, json={"title": "Pay with a saved card"}, headers=leo).json()
 
     messages = seed(world)
-    assert messages[:2] == ["3 shared steps in Web shop", "5 test cases in Web shop"]
+    assert messages[:2] == ["3 shared steps in Web shop", "10 test cases in Web shop"]
     assert messages[2].startswith("tags on ")
     assert messages[3].startswith("tags on ")
     for case in (own_tags, no_tags, archived, own):
@@ -188,7 +198,7 @@ def test_sample_cases_from_before_get_tags_and_changes_of_a_user_stay(world: Wor
     assert tags.pop("mine") == 1
     assert tags.keys() == fresh.keys()
     # On cases that were left alone, `payments` did not come back.
-    assert (tags["payments"], fresh["payments"]) == (1, 4)
+    assert (tags["payments"], fresh["payments"]) == (2, 5)
     tagged = world.client.get(f"{url}/search?tags=smoke", headers=leo).json()["items"]
     assert all(case["version"] <= 3 for case in tagged)
     before = counts(world)
@@ -216,9 +226,51 @@ def test_sample_projects_from_before_get_the_shared_steps_and_their_cases(world:
     seed(world)
     fresh = library(world)
     make_it_look_like_s03(world)
-    assert seed(world) == ["3 shared steps in Web shop", "4 test cases in Web shop"]
+    assert seed(world) == ["3 shared steps in Web shop", "9 test cases in Web shop"]
     assert library(world) == fresh
     assert seed(world) == []
+
+
+def review_states(world: World) -> dict[str, tuple[str, int, int | None]]:
+    with world.database.transaction() as session:
+        rows = session.execute(
+            text(
+                "SELECT title, review_status, current_version, reviewed_version FROM test_cases"
+                " WHERE id IN (SELECT test_case_id FROM test_case_reviews)"
+            )
+        )
+        return {title: (status, version, approved) for title, status, version, approved in rows}
+
+
+REVIEW_STATES = {
+    "Pay with a gift card": ("pending", 1, None),
+    "Cancel an order before it is sent": ("pending", 2, 1),
+    "Write a review of a product": ("changes_requested", 1, None),
+    "Download an invoice": ("approved", 1, 1),
+    "Subscribe to the newsletter": ("none", 2, 1),
+}
+
+
+def test_there_is_a_sample_case_in_each_state_of_a_review(world: World) -> None:
+    seed(world)
+    assert review_states(world) == REVIEW_STATES
+
+
+def test_sample_projects_from_before_get_the_reviewed_cases(world: World) -> None:
+    seed(world)
+    make_it_look_like_s04(world)
+    assert seed(world) == ["5 test cases in Web shop"]
+    assert review_states(world) == REVIEW_STATES
+    assert seed(world) == []
+
+
+def test_without_a_lead_the_sample_cases_wait(world: World) -> None:
+    seed(world)
+    make_it_look_like_s04(world)
+    with world.database.transaction() as session:
+        session.execute(text("UPDATE project_members SET role = 'qa_engineer'"))
+    assert seed(world) == ["5 test cases in Web shop"]
+    assert {status for status, *_ in review_states(world).values()} == {"pending"}
 
 
 def test_a_users_own_project_with_a_sample_name_gets_nothing(world: World) -> None:

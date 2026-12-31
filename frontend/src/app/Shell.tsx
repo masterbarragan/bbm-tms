@@ -110,7 +110,10 @@ function Frame({ user }: { user: User }) {
           <ul aria-label={project.name}>
             {projectItems.map((item) => (
               <li key={item.to}>
-                <NavLink to={`/p/${project.slug}/${item.to}`}>{item.label}</NavLink>
+                <NavLink to={`/p/${project.slug}/${item.to}`}>
+                  {item.label}
+                  {item.Badge && <item.Badge project={project} />}
+                </NavLink>
               </li>
             ))}
           </ul>

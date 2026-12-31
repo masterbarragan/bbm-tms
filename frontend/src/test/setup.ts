@@ -3,12 +3,16 @@ import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, vi } from "vitest";
 import { clearSession } from "../lib/session";
 
-// jsdom has <dialog> but not what browsers do with it: the focus goes back to where
-// it was before, and Escape asks the topmost dialog to close.
+// jsdom has <dialog> but not what browsers do with it: it opens with the focus on the
+// first thing inside that can take it, the focus goes back to where it was before, and
+// Escape asks the topmost dialog to close.
+const FOCUSABLE =
+  "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex]";
 const openers = new WeakMap<HTMLDialogElement, Element | null>();
 HTMLDialogElement.prototype.showModal = function () {
   openers.set(this, document.activeElement);
   this.open = true;
+  this.querySelector<HTMLElement>(FOCUSABLE)?.focus();
 };
 HTMLDialogElement.prototype.close = function () {
   if (!this.open) return;

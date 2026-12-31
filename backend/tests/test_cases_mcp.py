@@ -51,7 +51,7 @@ def as_agent(url: str, token: str, script: Callable[[Client, Call], Awaitable[No
     asyncio.run(run())
 
 
-def test_the_server_offers_five_tools_and_none_deletes(world: World, mcp_url: str) -> None:
+def test_the_server_offers_seven_tools_and_none_deletes(world: World, mcp_url: str) -> None:
     project = world.project("web", boss=Role.ADMIN)
 
     async def script(client: Client, _: Call) -> None:
@@ -62,6 +62,8 @@ def test_the_server_offers_five_tools_and_none_deletes(world: World, mcp_url: st
             "create_test_case",
             "update_test_case",
             "archive_test_case",
+            "list_pending_reviews",
+            "submit_case_review",
         }
         help_text = tools["update_test_case"].description or ""
         for part in (
@@ -332,7 +334,6 @@ def test_an_agent_sees_shared_steps_in_full_and_keeps_the_link(world: World, mcp
 
     async def script(client: Client, call: Call) -> None:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-        assert len(tools) == 5
         for name in ("create_test_case", "update_test_case"):
             assert '{"shared_step_id": 4}' in (tools[name].description or "")
         assert "loses the link" in (tools["update_test_case"].description or "")
@@ -355,3 +356,62 @@ def test_an_agent_sees_shared_steps_in_full_and_keeps_the_link(world: World, mcp
         assert (plain["version"], plain["steps"]) == (2, [pay])
 
     as_agent(mcp_url, make_token(world, project, "claude", role="qa_engineer")[1], script)
+
+
+def test_an_agent_reads_the_queue_and_gives_feedback(world: World, mcp_url: str) -> None:
+    """AC11 and AC14 of S05."""
+    project = world.project("web", boss=Role.ADMIN)
+    boss = world.login("boss")
+    url = f"/api/v1/projects/{project}"
+    for title in ("First", "Second", "Third"):
+        world.client.post(f"{url}/test-cases", json={"title": title}, headers=boss)
+    for key in ("TC-2", "TC-1"):
+        body = {"version": 1}
+        world.client.post(f"{url}/test-cases/{key}/submit-review", json=body, headers=boss)
+
+    def get(path: str) -> Any:
+        return world.client.get(url + path, headers=boss).json()
+
+    async def lead(client: Client, call: Call) -> None:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert "Only a person can approve" in json.dumps(tools["submit_case_review"].input_schema)
+        assert await call("list_pending_reviews") == get("/reviews/queue")
+        first = await call("list_pending_reviews", limit=1)
+        assert ([item["key"] for item in first["items"]], first["total"]) == (["TC-2"], 2)
+        rest = await call("list_pending_reviews", limit=1, cursor=first["next_cursor"])
+        assert [item["key"] for item in rest["items"]] == ["TC-1"]
+
+        feedback = {"key": "tc-2", "version": 1, "comment": "Add test data"}
+        # Its input does not know the word, and the service refuses it too: see AC11.
+        assert "decision" in await call("submit_case_review", decision="approve", **feedback)
+        old = await call(
+            "submit_case_review", decision="request_changes", **feedback | {"version": 2}
+        )
+        assert "TC-2 has no version 2. It is at version 1. Nothing was saved." in old
+        assert "stale_version" in old
+        empty = await call("submit_case_review", decision="comment", **feedback | {"comment": " "})
+        assert "validation_error: Write a comment." in empty
+        assert "no argument vote" in await call(
+            "submit_case_review", decision="comment", vote=1, **feedback
+        )
+        assert get("/test-cases/TC-2")["review"]["status"] == "pending"
+        await call("submit_case_review", decision="comment", **feedback)
+        made = await call("submit_case_review", decision="request_changes", **feedback)
+        listed = get("/test-cases/TC-2/reviews")
+        assert listed[0] == made
+        assert [(row["action"], row["created_by"]) for row in listed[:2]] == [
+            ("changes_requested", "claude (AI agent)"),
+            ("commented", "claude (AI agent)"),
+        ]
+        case = await call("get_test_case", key="TC-2")
+        assert case["review"]["status"] == "changes_requested"
+        assert [item["key"] for item in (await call("list_pending_reviews"))["items"]] == ["TC-1"]
+
+    as_agent(mcp_url, make_token(world, project, "claude", role="qa_lead")[1], lead)
+
+    async def viewer(client: Client, call: Call) -> None:
+        assert (await call("list_pending_reviews"))["total"] == 1
+        body = {"key": "TC-1", "version": 1, "comment": "Hm", "decision": "comment"}
+        assert "forbidden" in await call("submit_case_review", **body)
+
+    as_agent(mcp_url, make_token(world, project, "reader")[1], viewer)

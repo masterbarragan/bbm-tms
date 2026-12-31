@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from tms.features.cases.schemas import CaseCreate, CaseUpdate, Step
+from tms.features.reviews.schemas import ReviewCreate, ReviewSubmit
 from tms.features.shared_steps.schemas import SharedStepCreate
 
 LEO = "leo@example.com"
@@ -13,8 +14,9 @@ MIA = "mia@example.com"
 class SampleCase:
     data: CaseCreate
     author: str = MIA
-    edits: tuple[tuple[str, CaseUpdate], ...] = ()
-    """Who changes the case afterwards, and how. Revisions count up from 1."""
+    edits: tuple[tuple[str, CaseUpdate | ReviewSubmit | ReviewCreate], ...] = ()
+    """Who changes or reviews the case afterwards, and how. Revisions count up from 1 with
+    each change, but not with a review."""
     archived: bool = False
     starts_with: str | None = None
     """The name of the sample shared step that comes before the steps in `data`."""
@@ -35,6 +37,12 @@ PAY = [
     _step("Open the cart", "The total is shown"),
     _step("Choose the saved card", "The last four digits are shown", "Visa ending in 4242"),
     _step("Confirm the payment", "The order confirmation opens"),
+]
+
+CANCEL = [
+    _step("Open the order", "Cancel order can be selected"),
+    _step("Select Cancel order", "The order is cancelled"),
+    _step("Look at the email", "It says that the money comes back"),
 ]
 
 SIGN_IN = "Sign in as a customer"
@@ -265,6 +273,101 @@ CASES: dict[str, list[SampleCase]] = {
                 steps=[_step("Set the number to 3", "The total is three times the price")],
             ),
             starts_with=FILL_CART,
+        ),
+        # One in each state of a review, and one that was edited after its approval.
+        SampleCase(
+            CaseCreate(
+                title="Pay with a gift card",
+                tags=["checkout", "payments"],
+                steps=[
+                    _step("Go to the checkout and choose Gift card", "The app asks for the code"),
+                    _step("Enter the code", "The total goes down", "GIFT-1234"),
+                ],
+                priority="high",
+                status="active",
+            ),
+            edits=((MIA, ReviewSubmit(version=1, comment="New payment method")),),
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Cancel an order before it is sent",
+                tags=["orders"],
+                preconditions="An order that is not sent yet.",
+                steps=CANCEL,
+                priority="high",
+                status="active",
+            ),
+            edits=(
+                (MIA, ReviewSubmit(version=1)),
+                (LEO, ReviewCreate(version=1, decision="approve")),
+                (
+                    MIA,
+                    CaseUpdate(
+                        revision=1,
+                        preconditions="An order that is paid and not sent yet.",
+                        steps=[
+                            CANCEL[0],
+                            _step("Select Cancel order", "The app asks for a reason"),
+                            _step("Choose a reason and confirm", "The order is cancelled"),
+                            CANCEL[2],
+                        ],
+                    ),
+                ),
+                (MIA, ReviewSubmit(version=2, comment="The app now asks for a reason")),
+            ),
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Write a review of a product",
+                tags=["catalog"],
+                steps=[_step("Open a product and write a review", "It works")],
+            ),
+            edits=(
+                (MIA, ReviewSubmit(version=1)),
+                (
+                    LEO,
+                    ReviewCreate(
+                        version=1,
+                        decision="request_changes",
+                        comment="Say what should be on the page after sending the review.",
+                    ),
+                ),
+            ),
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Download an invoice",
+                tags=["account", "orders"],
+                steps=[_step("Open an order and select Invoice", "A PDF with the order opens")],
+                status="active",
+            ),
+            edits=(
+                (MIA, ReviewSubmit(version=1)),
+                (LEO, ReviewCreate(version=1, decision="approve", comment="Clear and complete")),
+            ),
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Subscribe to the newsletter",
+                tags=["account"],
+                steps=[_step("Enter the email at the bottom of the page", "A message thanks")],
+                status="active",
+            ),
+            author=LEO,
+            edits=(
+                (LEO, ReviewSubmit(version=1)),
+                (LEO, ReviewCreate(version=1, decision="approve")),
+                (
+                    MIA,
+                    CaseUpdate(
+                        revision=1,
+                        steps=[
+                            _step("Enter the email at the bottom of the page", "A message thanks"),
+                            _step("Open the email and confirm", "A page says that it worked"),
+                        ],
+                    ),
+                ),
+            ),
         ),
     ],
     "mobile-app": [

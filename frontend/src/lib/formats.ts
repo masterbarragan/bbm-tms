@@ -17,6 +17,21 @@ export const CASE_KEY_FORMAT = {
 export const formatDateTime = (value: string) =>
   new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+const TIME_UNITS = [
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+] as const;
+const ago = new Intl.RelativeTimeFormat("en");
+
+/** Such as "2 hours ago". */
+export function timeAgo(value: string, now = Date.now()) {
+  // The clocks of the server and this computer can differ a little.
+  const seconds = Math.max(0, (now - new Date(value).getTime()) / 1000);
+  const [unit, size] = TIME_UNITS.find(([, length]) => seconds >= length) ?? [];
+  return unit && size ? ago.format(-Math.floor(seconds / size), unit) : "just now";
+}
+
 /** The longest text to search for. The server takes no more. */
 export const SEARCH_LIMIT = 200;
 

@@ -246,6 +246,12 @@ BODIES: dict[tuple[str, str], dict[str, object]] = {
         "keys": ["TC-1"],
         "add": ["smoke"],
     },
+    ("post", "/api/v1/projects/{project_id}/test-cases/{key}/submit-review"): {"version": 1},
+    ("post", "/api/v1/projects/{project_id}/test-cases/{key}/reviews"): {
+        "version": 1,
+        "decision": "comment",
+        "comment": "Clear",
+    },
     ("post", "/api/v1/projects/{project_id}/tags"): {"name": "smoke"},
     ("patch", "/api/v1/projects/{project_id}/tags/{tag_id}"): {"name": "smoke"},
     ("post", "/api/v1/projects/{project_id}/shared-steps"): {
@@ -275,7 +281,7 @@ def test_every_project_route_turns_outsiders_away(app: FastAPI, world: World) ->
             message = response.json()["error"]["message"]
             assert message == "Project not found.", (method, path, message)
             checked += 1
-    assert checked >= 23
+    assert checked >= 28
     assert world.audit() == []
 
 
