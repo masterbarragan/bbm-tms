@@ -95,6 +95,14 @@ class TestCaseVersion(CreatedAt, Base):
         ForeignKeyConstraint(
             ["project_id", "test_case_id"], ["test_cases.project_id", "test_cases.id"]
         ),
+        # Finds the versions that use a shared step, by its id inside the JSON.
+        Index(
+            "ix_test_case_versions_steps_json",
+            "steps_json",
+            postgresql_using="gin",
+            postgresql_ops={"steps_json": "jsonb_path_ops"},
+            postgresql_with={"fastupdate": "off"},
+        ),
     )
 
     project_id: Mapped[int] = mapped_column(BigInteger)
@@ -103,6 +111,7 @@ class TestCaseVersion(CreatedAt, Base):
     title: Mapped[str]
     preconditions: Mapped[str]
     steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    """Steps, and shared steps as `{"shared_step_id": 4, "steps": [...]}` with their text."""
     created_by_ref: Mapped[str]
 
 

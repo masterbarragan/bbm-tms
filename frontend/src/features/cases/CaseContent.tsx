@@ -3,10 +3,11 @@ import { NotFound } from "../../components/NotFound";
 import { LoadError } from "../../components/states";
 import { ApiError } from "../../lib/api";
 import { useProject } from "../../lib/projects";
-import type { Step } from "./api";
+import { StepList } from "./StepList";
+import type { CaseStep } from "./api";
 
 /** What a case says, for its page and for an old version. */
-export function CaseContent({ preconditions, steps }: { preconditions: string; steps: Step[] }) {
+export function CaseContent({ preconditions, steps }: { preconditions: string; steps: CaseStep[] }) {
   return (
     <>
       <section className="case-section" aria-labelledby="preconditions">
@@ -20,32 +21,9 @@ export function CaseContent({ preconditions, steps }: { preconditions: string; s
       <section className="case-section" aria-labelledby="steps">
         <h2 id="steps">Steps</h2>
         {steps.length === 0 && <p className="muted">No steps yet</p>}
-        {steps.length > 0 && (
-          <ol className="steps">
-            {steps.map((step, index) => (
-              <li key={index} className="card step">
-                <h3>Step {index + 1}</h3>
-                <dl>
-                  <Part name="Action" text={step.action} />
-                  <Part name="Test data" text={step.data} />
-                  <Part name="Expected result" text={step.expected} />
-                </dl>
-              </li>
-            ))}
-          </ol>
-        )}
+        {steps.length > 0 && <StepList steps={steps} />}
       </section>
     </>
-  );
-}
-
-function Part({ name, text }: { name: string; text: string }) {
-  if (!text.trim()) return null;
-  return (
-    <div>
-      <dt>{name}</dt>
-      <dd className="plain-text">{text}</dd>
-    </div>
   );
 }
 

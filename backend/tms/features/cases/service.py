@@ -1,5 +1,22 @@
-from sqlalchemy import and_, delete, func, select, union_all
-from sqlalchemy.dialects.postgresql import insert
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    Text,
+    and_,
+    cast,
+    column,
+    delete,
+    func,
+    literal,
+    select,
+    union_all,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.orm import Session
 
 from tms.access import Principal, Role, check_again, lock_project, open_project, require_user
@@ -10,15 +27,20 @@ from tms.core.errors import Conflict, NotFound, StaleRevision
 from tms.core.words import plain_words
 from tms.features.cases.models import DeletedCaseKey, TestCase, TestCaseVersion
 from tms.features.cases.schemas import (
+    MAX_STEPS,
     CaseCreate,
     CaseOut,
     CaseSummary,
     CaseUpdate,
+    SharedStepInCase,
+    SharedStepUse,
     Step,
     VersionOut,
     VersionSummary,
 )
 from tms.features.projects.models import Project
+from tms.features.shared_steps.models import SharedStep
+from tms.features.shared_steps.usage import SHARED_NAMES, hold_shared_steps
 from tms.features.tags.models import TestCaseTag
 from tms.features.tags.service import CASE_TAGS, write_tags
 
@@ -30,7 +52,10 @@ MAX_SEARCH_BODY = 100_000
 
 NO_CASE = "Test case not found."
 
-_OF_CASE = and_(
+StoredSteps = list[dict[str, Any]]
+"""What `steps_json` holds: single steps, and shared steps as an id with a copy of their steps."""
+
+OF_CASE = and_(
     TestCaseVersion.project_id == TestCase.project_id, TestCaseVersion.test_case_id == TestCase.id
 )
 
@@ -54,7 +79,7 @@ def list_versions(
             TestCaseVersion.created_by_ref,
             TestCaseVersion.created_at,
         )
-        .join(TestCase, _OF_CASE)
+        .join(TestCase, OF_CASE)
         .where(TestCase.project_id == project_id, TestCase.key_code == key.upper())
         .order_by(TestCaseVersion.version.desc())
     ).all()
@@ -76,7 +101,7 @@ def get_version(
     session: Session, principal: Principal, project_id: int, key: str, version: int
 ) -> VersionOut:
     open_project(session, principal, project_id)
-    _, stored, _ = _read(session, project_id, key, version)
+    _, stored, _, shared_names = _read(session, project_id, key, version)
     if stored is None:
         raise NotFound("This test case has no such version.")
     return VersionOut(
@@ -85,7 +110,7 @@ def get_version(
         created_by=actor_names(session, {stored.created_by_ref})[stored.created_by_ref],
         created_at=stored.created_at,
         preconditions=stored.preconditions,
-        steps=_steps(stored),
+        steps=_steps(stored, shared_names),
     )
 
 
@@ -93,6 +118,7 @@ def create_case(
     session: Session, principal: Principal, project_id: int, data: CaseCreate
 ) -> CaseOut:
     project = lock_project(session, principal, project_id, Role.QA_ENGINEER).project
+    steps = _fill_in(data.steps, hold_shared_steps(session, principal, project_id, _shared(data)))
     key = data.key or _next_key(session, project)
     old = session.get(DeletedCaseKey, (project_id, key))
     case = TestCase(
@@ -108,7 +134,7 @@ def create_case(
         revision=old.last_revision + 1 if old else 1,
         created_by_ref=principal.actor_ref,
         updated_by_ref=principal.actor_ref,
-        **search_columns(data.title, data.preconditions, data.steps),
+        **search_columns(data.title, data.preconditions, all_steps(steps)),
     )
     session.add(case)
     flush_or_conflict(
@@ -117,7 +143,7 @@ def create_case(
         f"This project already has a test case with the key {case.key_code}.",
         field="key",
     )
-    _add_version(session, principal, case, data.preconditions, data.steps)
+    _add_version(session, principal, case, data.preconditions, steps)
     if data.tags:
         write_tags(session, principal, project_id, {case.id: ([], data.tags)})
     _record(
@@ -167,6 +193,7 @@ def update_case(
 ) -> CaseOut:
     if data.tags is not None:
         lock_project(session, principal, project_id, Role.QA_ENGINEER)
+    shared = hold_shared_steps(session, principal, project_id, _shared(data))
     case = _lock_case(session, principal, project_id, key)
     if case.is_archived:
         raise Conflict("This test case is archived. Restore it before you change it.")
@@ -183,11 +210,13 @@ def update_case(
     before = {
         "title": case.title,
         "preconditions": current.preconditions,
-        "steps": _steps(current),
+        "steps": current.steps_json,
         **{name: getattr(case, name) for name in DETAIL_FIELDS},
         "tags": _tags(session, case),
     }
     given = {name: getattr(data, name) for name in data.model_fields_set - {"revision"}}
+    if data.steps is not None:
+        given["steps"] = _fill_in(data.steps, shared, current.steps_json)
     changed = {name: value for name, value in given.items() if value != before[name]}
     if not changed:
         return _show(session, case)
@@ -207,10 +236,10 @@ def update_case(
         after = before | changed
         case.title = after["title"]
         case.current_version += 1
-        for column, text in search_columns(
-            after["title"], after["preconditions"], after["steps"]
+        for name, text in search_columns(
+            after["title"], after["preconditions"], all_steps(after["steps"])
         ).items():
-            setattr(case, column, text)
+            setattr(case, name, text)
         _add_version(session, principal, case, after["preconditions"], after["steps"])
         changes["version"] = {"from": current.version, "to": case.current_version}
         changes["content"] = [name for name in CONTENT_FIELDS if name in changed]
@@ -281,17 +310,18 @@ def delete_case(session: Session, principal: Principal, project_id: int, key: st
 
 def _read(
     session: Session, project_id: int, key: str, version: int | None = None
-) -> tuple[TestCase, TestCaseVersion | None, list[str]]:
-    """The case with its current or the given version and its tags, all from the same moment."""
+) -> tuple[TestCase, TestCaseVersion | None, list[str], dict[str, str]]:
+    """The case with its current or the given version, its tags and the names of the shared
+    steps in that version, all from the same moment."""
     wanted = TestCaseVersion.version == (TestCase.current_version if version is None else version)
     row = session.execute(
-        select(TestCase, TestCaseVersion, CASE_TAGS)
-        .outerjoin(TestCaseVersion, and_(_OF_CASE, wanted))
+        select(TestCase, TestCaseVersion, CASE_TAGS, SHARED_NAMES)
+        .outerjoin(TestCaseVersion, and_(OF_CASE, wanted))
         .where(TestCase.project_id == project_id, TestCase.key_code == key.upper())
     ).one_or_none()
     if row is None:
         raise NotFound(NO_CASE)
-    return row[0], row[1], row[2]
+    return row[0], row[1], row[2], row[3] or {}
 
 
 def _lock_case(
@@ -329,6 +359,55 @@ def _tags(session: Session, case: TestCase) -> list[str]:
     return session.scalars(select(CASE_TAGS).where(TestCase.id == case.id)).one()
 
 
+def _shared(data: CaseCreate | CaseUpdate) -> list[int]:
+    return [step.shared_step_id for step in data.steps or [] if isinstance(step, SharedStepUse)]
+
+
+def _fill_in(
+    given: Iterable[Step | SharedStepUse],
+    shared: Mapping[int, SharedStep],
+    before: StoredSteps | None = None,
+) -> StoredSteps:
+    """The steps to store, with the text of the shared steps that the caller holds.
+
+    An archived one may only stay where it was: `before` has the steps until now.
+    """
+    left = Counter(step.get("shared_step_id") for step in before or [])
+    result: StoredSteps = []
+    for index, step in enumerate(given):
+        if not isinstance(step, SharedStepUse):
+            result.append(step.model_dump())
+            continue
+        field = f"steps.{index}.shared_step_id"
+        found = shared.get(step.shared_step_id)
+        if found is None:
+            raise NotFound("Shared step not found.", field=field)
+        left[found.id] -= 1
+        if found.is_archived and left[found.id] < 0:
+            raise Conflict(
+                f"The shared step {found.name} is archived. Restore it before you add it.",
+                field=field,
+            )
+        result.append({"shared_step_id": found.id, "steps": found.steps_json})
+    if (count := len(all_steps(result))) > MAX_STEPS:
+        raise Conflict(
+            f"This test case would have {count} steps, counting those in shared steps. "
+            f"At most {MAX_STEPS} are possible.",
+            field="steps",
+        )
+    return result
+
+
+def all_steps(stored: StoredSteps) -> list[Step]:
+    """Every step of a case in order, also those in shared steps. Step 1 is the first of them."""
+    return [
+        # Stored steps were checked when they were saved. Later rules must not hide them.
+        Step.model_construct(**step)
+        for entry in stored
+        for step in (entry["steps"] if "shared_step_id" in entry else [entry])
+    ]
+
+
 def search_columns(title: str, preconditions: str, steps: list[Step]) -> dict[str, str]:
     """What searching looks at. It has to change together with the content of a case."""
     body = [preconditions, *(part for s in steps for part in (s.action, s.data, s.expected))]
@@ -339,7 +418,7 @@ def search_columns(title: str, preconditions: str, steps: list[Step]) -> dict[st
 
 
 def _add_version(
-    session: Session, principal: Principal, case: TestCase, preconditions: str, steps: list[Step]
+    session: Session, principal: Principal, case: TestCase, preconditions: str, steps: StoredSteps
 ) -> None:
     session.add(
         TestCaseVersion(
@@ -348,11 +427,74 @@ def _add_version(
             version=case.current_version,
             title=case.title,
             preconditions=preconditions,
-            steps_json=[step.model_dump() for step in steps],
+            steps_json=steps,
             created_by_ref=principal.actor_ref,
         )
     )
     session.flush()
+
+
+def add_versions(
+    session: Session,
+    principal: Principal,
+    project_id: int,
+    steps: ColumnElement[StoredSteps],
+    bodies: Mapping[int, str],
+) -> None:
+    """A new version of many cases, with other steps.
+
+    The database makes the steps out of those in the current version, so that they are never
+    all in memory here. `bodies` has the `search_body` that goes with them, by case id.
+
+    `update_case` does the same for one case. Whatever has to happen with every new
+    version belongs in both. The caller holds the cases and writes their audit rows.
+    """
+    # Any number of cases is one row each of a single statement.
+    new = (
+        func.unnest(cast(list(bodies), ARRAY(BigInteger)), cast(list(bodies.values()), ARRAY(Text)))
+        .table_valued(column("case_id", BigInteger), column("body", Text))
+        .render_derived(name="new")
+    )
+    is_new = and_(TestCase.project_id == project_id, TestCase.id == new.c.case_id)
+    session.execute(
+        insert(TestCaseVersion).from_select(
+            [
+                "project_id",
+                "test_case_id",
+                "version",
+                "title",
+                "preconditions",
+                "steps_json",
+                "created_by_ref",
+            ],
+            select(
+                TestCase.project_id,
+                TestCase.id,
+                TestCase.current_version + 1,
+                TestCase.title,
+                TestCaseVersion.preconditions,
+                steps,
+                literal(principal.actor_ref),
+            )
+            .join(new, is_new)
+            .join(
+                TestCaseVersion,
+                and_(OF_CASE, TestCaseVersion.version == TestCase.current_version),
+            ),
+        )
+    )
+    session.execute(
+        update(TestCase)
+        .where(is_new)
+        .values(
+            current_version=TestCase.current_version + 1,
+            revision=TestCase.revision + 1,
+            search_body=new.c.body,
+            updated_by_ref=principal.actor_ref,
+            updated_at=func.now(),
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _touch(session: Session, principal: Principal, case: TestCase) -> None:
@@ -380,9 +522,19 @@ def authors(*cases: TestCase) -> set[str]:
     return {ref for case in cases for ref in (case.created_by_ref, case.updated_by_ref)}
 
 
-def _steps(version: TestCaseVersion) -> list[Step]:
-    # Stored steps were checked when they were saved. Later rules must not hide them.
-    return [Step.model_construct(**step) for step in version.steps_json]
+def _steps(
+    version: TestCaseVersion, shared_names: Mapping[str, str]
+) -> list[Step | SharedStepInCase]:
+    return [
+        SharedStepInCase(
+            shared_step_id=entry["shared_step_id"],
+            name=shared_names[str(entry["shared_step_id"])],
+            steps=all_steps([entry]),
+        )
+        if "shared_step_id" in entry
+        else Step.model_construct(**entry)
+        for entry in version.steps_json
+    ]
 
 
 def summary(case: TestCase, names: dict[str, str], tags: list[str]) -> CaseSummary:
@@ -409,16 +561,19 @@ def _fields(case: TestCase, names: dict[str, str], tags: list[str]) -> dict[str,
 
 def _show(session: Session, case: TestCase) -> CaseOut:
     """For a case that this transaction created or locked, so nobody changes it meanwhile."""
-    current = _version(session, case, case.current_version)
-    return _full(session, case, current, _tags(session, case))
+    return _full(session, *_read(session, case.project_id, case.key_code))
 
 
 def _full(
-    session: Session, case: TestCase, current: TestCaseVersion | None, tags: list[str]
+    session: Session,
+    case: TestCase,
+    current: TestCaseVersion | None,
+    tags: list[str],
+    shared_names: Mapping[str, str],
 ) -> CaseOut:
     if current is None:
         raise RuntimeError(f"Test case {case.id} has no version {case.current_version}")
     return CaseOut.model_validate(
         _fields(case, actor_names(session, authors(case)), tags)
-        | {"preconditions": current.preconditions, "steps": _steps(current)}
+        | {"preconditions": current.preconditions, "steps": _steps(current, shared_names)}
     )

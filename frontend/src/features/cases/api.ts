@@ -30,6 +30,36 @@ export interface Step {
   expected: string;
 }
 
+/** Steps from the library of shared steps, with their text as this version has it. */
+export interface SharedSteps {
+  shared_step_id: number;
+  /** The name it has now, also in an old version. */
+  name: string;
+  steps: Step[];
+}
+
+/** One entry in the steps of a case. */
+export type CaseStep = Step | SharedSteps;
+
+export const isShared = <T extends SharedSteps>(entry: Step | T): entry is T =>
+  "shared_step_id" in entry;
+
+/** The numbers of the first and the last step of each entry. Every step counts, also shared ones. */
+export function withNumbers<T extends CaseStep>(entries: T[]) {
+  let last = 0;
+  return entries.map((entry) => {
+    const first = last + 1;
+    last += isShared(entry) ? entry.steps.length : 1;
+    return { entry, first, last };
+  });
+}
+
+/** Such as "step 2" or "steps 2 to 4". */
+export const stepNumbers = ({ first, last }: { first: number; last: number }) =>
+  first === last ? `step ${first}` : `steps ${first} to ${last}`;
+
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 export interface CaseSummary {
   key: string;
   title: string;
@@ -50,7 +80,7 @@ export interface CaseSummary {
 
 export interface TestCase extends CaseSummary {
   preconditions: string;
-  steps: Step[];
+  steps: CaseStep[];
 }
 
 export interface CaseList {
@@ -68,7 +98,7 @@ export interface VersionSummary {
 
 export interface Version extends VersionSummary {
   preconditions: string;
-  steps: Step[];
+  steps: CaseStep[];
 }
 
 /** The key in the address may be in small letters. */
@@ -106,11 +136,23 @@ export const versionQuery = (project: Project, key: string, version: string) =>
 export function useUpdateCases() {
   const project = useProject();
   const queryClient = useQueryClient();
+  /**
+   * They say in which cases they are used. Those on no open page are dropped, so that
+   * opening one shows that it loads and not an old number.
+   */
+  const reloadShared = () => {
+    for (const name of ["shared-steps", "shared-step"]) {
+      const queryKey = projectKey(project, name);
+      queryClient.removeQueries({ queryKey, type: "inactive" });
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
   const show = (saved: TestCase) => {
     queryClient.setQueryData(caseQuery(project, saved.key).queryKey, saved);
     void queryClient.invalidateQueries({ queryKey: caseKey(project, saved.key) });
     // It may have brought a new one, and the numbers of cases change.
     void queryClient.invalidateQueries({ queryKey: tagsQuery(project).queryKey });
+    reloadShared();
   };
   /** The lists load again when they are opened: a case came, went or moved. */
   const forgetLists = () => queryClient.removeQueries({ queryKey: listKey(project) });
@@ -163,8 +205,11 @@ export function useUpdateCases() {
       forgetLists();
     },
     forgetLists,
-    /** Call it once no page of the case is open. */
-    forgetCase: (key: string) => queryClient.removeQueries({ queryKey: caseKey(project, key) }),
+    /** For a deleted case, once no page of it is open. */
+    forgetCase(key: string) {
+      queryClient.removeQueries({ queryKey: caseKey(project, key) });
+      reloadShared();
+    },
     reload: (key: string) =>
       void queryClient.invalidateQueries({ queryKey: caseKey(project, key) }),
   };

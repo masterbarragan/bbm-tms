@@ -23,6 +23,7 @@ import {
   STATUS_LABELS,
   casesUrl,
   isSameDetail,
+  isShared,
   loadCase,
   useUpdateCases,
   type Detail,
@@ -32,14 +33,25 @@ import { TagPicker } from "../tags/TagPicker";
 import { withTyped } from "../tags/api";
 import { CaseLoadError } from "./CaseContent";
 import { ConflictPanel } from "./ConflictPanel";
-import { StepsEditor, isEmptyStep, newStep, stepField, type DraftStep } from "./StepsEditor";
+import {
+  StepsEditor,
+  namedByStep,
+  newEntry,
+  newStep,
+  stepFields,
+  stepsToSave,
+  type DraftEntry,
+} from "./StepsEditor";
 
 interface Values extends Pick<TestCase, "title" | "preconditions" | Detail> {
   key: string;
   /** Typed, but not added to `tags` yet. It counts when saving. */
   tagText: string;
-  steps: DraftStep[];
+  steps: DraftEntry[];
 }
+
+/** In the whole case, with the steps of shared steps. */
+const MAX_STEPS = 100;
 
 /** The saved case that the next save goes on top of. */
 export type Base = Pick<TestCase, "revision" | "version" | "created_at">;
@@ -58,6 +70,8 @@ interface Draft {
   values: Values;
   own: Detail[];
   changed: Detail[];
+  /** Not in a draft from before test cases had shared steps. */
+  refreshed?: string[];
 }
 
 const emptyValues = (): Values => ({
@@ -76,7 +90,7 @@ const valuesOf = (item: TestCase): Values => ({
   key: item.key,
   title: item.title,
   preconditions: item.preconditions,
-  steps: item.steps.map(newStep),
+  steps: item.steps.map(newEntry),
   priority: item.priority,
   kind: item.kind,
   status: item.status,
@@ -96,9 +110,7 @@ const toSave = (values: Values) => ({
   title: values.title,
   preconditions: values.preconditions,
   ...detailsOf(values),
-  steps: values.steps
-    .filter((step) => !isEmptyStep(step))
-    .map(({ action, data, expected }) => ({ action, data, expected })),
+  steps: stepsToSave(values.steps),
 });
 
 const fingerprint = (values: Values) => JSON.stringify([values.key.trim(), toSave(values)]);
@@ -204,16 +216,13 @@ function EditCase({ loaded }: { loaded: TestCase }) {
   );
 }
 
-/** The server counts the steps and tags it got. Here each step goes by its own id. */
-function namedByStep(error: unknown, sent: DraftStep[]) {
+/** The server counts the tags too. Here they share one field. */
+function namedByField(error: unknown, steps: DraftEntry[]) {
   if (!(error instanceof ApiError)) return error;
-  const details = error.details.map((detail) => {
-    const [list, index, part] = detail.field.split(".");
-    const step = list === "steps" ? sent[Number(index)] : undefined;
-    if (list === "tags") return { ...detail, field: "tags" };
-    return step && part ? { ...detail, field: `steps.${step.id}.${part}` } : detail;
-  });
-  return new ApiError(error.status, error.code, error.message, details);
+  const details = error.details.map((detail) =>
+    detail.field.startsWith("tags.") ? { ...detail, field: "tags" } : detail,
+  );
+  return namedByStep(new ApiError(error.status, error.code, error.message, details), steps);
 }
 
 function CaseForm({ start }: { start: TestCase | null }) {
@@ -242,6 +251,8 @@ function CaseForm({ start }: { start: TestCase | null }) {
   const [own, setOwn] = useState(draft?.own ?? []);
   /** Details that others changed meanwhile. */
   const [changed, setChanged] = useState(draft?.changed ?? []);
+  /** Shared steps in the form whose text others changed meanwhile, by name. */
+  const [refreshed, setRefreshed] = useState(draft?.refreshed ?? []);
   const [saved, setSaved] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const cases = useUpdateCases();
@@ -252,8 +263,8 @@ function CaseForm({ start }: { start: TestCase | null }) {
     userId,
     place,
     useMemo(
-      (): Draft | null => (isChanged ? { base, started, values, own, changed } : null),
-      [isChanged, base, started, values, own, changed],
+      (): Draft | null => (isChanged ? { base, started, values, own, changed, refreshed } : null),
+      [isChanged, base, started, values, own, changed, refreshed],
     ),
   );
 
@@ -267,7 +278,20 @@ function CaseForm({ start }: { start: TestCase | null }) {
       DETAILS.filter((name) => changed.includes(name) || !isSameDetail(theirs, before, name)),
     );
     setStarted((old) => ({ ...old, ...pickDetails(theirs, [...DETAILS]) }));
-    setValues((old) => ({ ...old, ...latest }));
+    // The text of a shared step is nobody's here: saving always takes the latest.
+    const shared = new Map(theirs.steps.filter(isShared).map((step) => [step.shared_step_id, step]));
+    const names = values.steps.flatMap((entry) => {
+      const now = isShared(entry) && shared.get(entry.shared_step_id);
+      return now && JSON.stringify(now.steps) !== JSON.stringify(entry.steps) ? [now.name] : [];
+    });
+    setRefreshed((old) => [...new Set([...old, ...names])]);
+    setValues((old) => ({
+      ...old,
+      ...latest,
+      steps: old.steps.map((entry) =>
+        isShared(entry) ? { ...entry, ...shared.get(entry.shared_step_id) } : entry,
+      ),
+    }));
     setConflict(theirs);
   }
 
@@ -285,10 +309,13 @@ function CaseForm({ start }: { start: TestCase | null }) {
               body: { ...(key && { key }), ...toSave(values) },
             });
       } catch (error) {
-        if (start && error instanceof ApiError && error.status === 409) {
+        // One about a field, such as an archived shared step, is not about the case itself.
+        const isAboutCase =
+          error instanceof ApiError && error.status === 409 && error.details.length === 0;
+        if (start && isAboutCase) {
           meet(await loadCase(project, start.key));
         }
-        throw namedByStep(error, values.steps.filter((step) => !isEmptyStep(step)));
+        throw namedByField(error, values.steps);
       }
     },
     onSuccess: (result) => {
@@ -352,9 +379,7 @@ function CaseForm({ start }: { start: TestCase | null }) {
     "priority",
     "kind",
     "status",
-    ...values.steps.flatMap(({ id }) =>
-      (["action", "data", "expected"] as const).map((part) => stepField(id, part)),
-    ),
+    ...stepFields(values.steps),
   ];
 
   return (
@@ -410,17 +435,21 @@ function CaseForm({ start }: { start: TestCase | null }) {
         onChange={(steps) => set("steps", steps)}
         locked={save.isPending}
         error={save.error}
+        owner="test case"
+        most={MAX_STEPS}
       />
       {conflict ? (
         <ConflictPanel
           theirs={conflict}
           followed={changed.filter((name) => !own.includes(name))}
           replaced={changed.filter((name) => !isSameDetail(conflict, mine, name))}
+          refreshed={refreshed}
           mine={mine}
           base={base}
           onReplace={() => replaceTheirs(conflict)}
           onRestored={(restored, onlyArchived) => {
             cases.moved(restored);
+            save.reset(); // It said that the case is archived.
             if (onlyArchived) {
               setBase(baseOf(restored));
               setConflict(null);

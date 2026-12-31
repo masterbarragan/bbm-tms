@@ -11,6 +11,7 @@ A test management system for manual and automated testing, meant to replace Zeph
 - **Accounts:** email and password sign-in. A superadmin creates the users.
 - **Projects:** each project's data is only visible to its members.
 - **Test cases:** write cases with ordered steps, preconditions, a priority, a kind and a status. Keys are automatic (`TC-1`) or your own, such as the ones you have in Zephyr. Cases can be archived and restored, and one still at version 1 can be deleted by a QA lead or admin.
+- **Shared steps:** write a group of steps once, such as signing in, and use it in many test cases. Editing its steps gives every test case that uses it a new version. You can also turn it into normal steps in a single test case.
 - **Versions:** changing the title, preconditions or steps makes a new version. Earlier versions stay readable and never change.
 - **Search:** find a case by its key, by words from its title, preconditions or steps, or by a mistyped title. Accents do not matter. Filter by tags, priority, kind and status, sort the list, and share it as a link.
 - **Quick search:** `Ctrl+K` (`Cmd+K` on a Mac) finds and opens a case from any page of a project.
@@ -21,7 +22,7 @@ A test management system for manual and automated testing, meant to replace Zeph
 - **Audit log:** every change is recorded with who made it.
 - **MCP server:** AI agents connect with a project token to search, read, create, update, tag and archive test cases, and to list the tags. They cannot delete.
 
-Planned: shared steps, reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
+Planned: reviews, import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
 
 ## Run it on your computer
 
@@ -72,7 +73,7 @@ After a restart of your computer, run `docker compose up -d --wait` before steps
 Run these in `backend`. They refuse to touch a database on another machine.
 
 ```sh
-uv run python -m tms seed     # adds sample users, projects, tokens, test cases and tags
+uv run python -m tms seed     # adds sample users, projects, tokens, test cases, shared steps and tags
 uv run python -m tms clear    # deletes everything except the superadmin
 ```
 

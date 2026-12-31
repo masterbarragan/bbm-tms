@@ -81,6 +81,10 @@ def register(server: MCPServer[Any]) -> None:
     ) -> CaseOut | VersionOut:
         """Read a test case with its steps, or what it said at an earlier version.
 
+        An entry in `steps` with a `shared_step_id` is a shared step: a group of
+        steps that several cases use, here in full. Step numbers count every step,
+        also those inside shared steps.
+
         The answer for the current version has the `revision` that
         update_test_case needs.
         """
@@ -109,7 +113,8 @@ def register(server: MCPServer[Any]) -> None:
     ) -> CaseOut:
         """Create a test case with its steps in order. All text is plain text.
 
-        A tag the project does not have yet is created.
+        A tag the project does not have yet is created. {"shared_step_id": 4} in
+        `steps` puts in that shared step, whose text always comes from the library.
         """
         data = CaseCreate(
             key=key,
@@ -149,6 +154,11 @@ def register(server: MCPServer[Any]) -> None:
         Fields you leave out stay as they are. `steps` replaces the whole list,
         so send every step that should remain, not only the changed ones. The
         same goes for `tags`.
+
+        To keep a shared step, send it as {"shared_step_id": 4}. If you replace
+        `steps` without that id, the case loses the link and no longer follows
+        changes of the shared step. Text that you send with the id is ignored: a
+        shared step can only be changed in the app.
 
         `stale_revision` means someone changed the case after you read it, and
         nothing was saved. Read it again, apply your change to the new content

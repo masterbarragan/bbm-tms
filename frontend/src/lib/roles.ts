@@ -13,10 +13,10 @@ export const ROLE_LABELS: Record<Role, string> = {
  * in step with the roles that services pass to `open_project`.
  */
 export const ROLE_ABILITIES: Record<Role, string> = {
-  viewer: "Can see the project, its members, test cases and tags. Cannot change anything.",
-  qa_engineer: "Can see everything in the project, create, edit, archive and restore test cases, and tag them, also with new tags.",
+  viewer: "Can see the project, its members, test cases, shared steps and tags. Cannot change anything.",
+  qa_engineer: "Can see everything in the project, create, edit, archive and restore test cases and shared steps, and tag test cases, also with new tags.",
   qa_lead:
-    "The same as QA engineer. Can also rename tags. A person, but not an API token, can also delete tags, and a test case that is still at version 1.",
+    "The same as QA engineer. Can also rename tags. A person, but not an API token, can also delete tags, a test case that is still at version 1, and a shared step that no test case ever used.",
   admin:
     "The same as QA lead. Can also add and remove members, change roles, and create and revoke API tokens.",
 };

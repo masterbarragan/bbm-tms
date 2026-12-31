@@ -315,3 +315,43 @@ def test_an_agent_writes_tags(world: World, mcp_url: str) -> None:
     as_agent(mcp_url, make_token(world, project, "claude", role="qa_engineer")[1], script)
     refs = {row.actor_ref for row in world.audit() if row.entity_type in ("tag", "test_case")}
     assert refs == {"agent:claude"}
+
+
+def test_an_agent_sees_shared_steps_in_full_and_keeps_the_link(world: World, mcp_url: str) -> None:
+    """AC15 of S04."""
+    project = world.project("web", boss=Role.ADMIN)
+    boss = world.login("boss")
+    texts = [{"action": "Open", "data": "", "expected": ""}, {"action": "Enter the password"}]
+    made = world.client.post(
+        f"/api/v1/projects/{project}/shared-steps",
+        json={"name": "Sign in", "steps": texts},
+        headers=boss,
+    ).json()
+    use = {"shared_step_id": made["id"]}
+    pay = {"action": "Pay", "data": "", "expected": ""}
+
+    async def script(client: Client, call: Call) -> None:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert len(tools) == 5
+        for name in ("create_test_case", "update_test_case"):
+            assert '{"shared_step_id": 4}' in (tools[name].description or "")
+        assert "loses the link" in (tools["update_test_case"].description or "")
+
+        case = await call("create_test_case", title="Pay", steps=[use, pay])
+        assert case["steps"] == [use | {"name": "Sign in", "steps": made["steps"]}, pay]
+        assert await call("get_test_case", key="TC-1") == case
+        old = await call("get_test_case", key="TC-1", version=1)
+        assert old["steps"] == case["steps"]
+        # Sent back as it was read, it is still the same shared step.
+        same = await call("update_test_case", key="TC-1", revision=1, steps=case["steps"])
+        assert same == case
+        assert "not_found: Shared step not found." in await call(
+            "update_test_case", key="TC-1", revision=1, steps=[{"shared_step_id": 99}]
+        )
+        assert "steps.0.expect" in await call(
+            "update_test_case", key="TC-1", revision=1, steps=[use | {"expect": "x"}]
+        )
+        plain = await call("update_test_case", key="TC-1", revision=1, steps=[pay])
+        assert (plain["version"], plain["steps"]) == (2, [pay])
+
+    as_agent(mcp_url, make_token(world, project, "claude", role="qa_engineer")[1], script)

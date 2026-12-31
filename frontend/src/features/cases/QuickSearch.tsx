@@ -6,9 +6,10 @@ import { Dialog } from "../../components/Dialog";
 import { SlowHint } from "../../components/states";
 import { request } from "../../lib/api";
 import { focusMain } from "../../lib/focus";
+import { SEARCH_LIMIT } from "../../lib/formats";
 import { projectKey, type Project } from "../../lib/projects";
 import type { CaseList } from "./api";
-import { TEXT_LIMIT, readFilters, searchUrl, writeFilters } from "./filters";
+import { readFilters, searchUrl, writeFilters } from "./filters";
 
 const MOST = 8;
 const TYPING_PAUSE_MS = 200;
@@ -151,7 +152,7 @@ function SearchDialog({ project, onClose, onGo }: Props) {
           aria-autocomplete="list"
           aria-activedescendant={current && `${id}-${active}`}
           autoComplete="off"
-          maxLength={TEXT_LIMIT}
+          maxLength={SEARCH_LIMIT}
           value={text}
           onChange={(event) => {
             setText(event.target.value);

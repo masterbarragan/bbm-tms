@@ -9,7 +9,7 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 | S01 | Sign in and projects | none | done |
 | S02 | Test cases and versions | S01 | done |
 | S03 | Tags and search | S02 | done |
-| S04 | Shared steps | S02 | ready |
+| S04 | Shared steps | S02 | done |
 | S05 | Case reviews | S02 | ready |
 | S06 | Import and export | S03 | spec |
 | S07 | Suites and plans | S03 | spec |
@@ -73,6 +73,8 @@ A user finds any case in seconds by words, a mistyped title, a key or tags.
   - With 2,000 seeded cases, the query plan uses the indexes.
 
 ## S04 Shared steps
+
+Accepted: 2026-12-31
 
 A user writes a step group once and reuses it in many cases.
 
@@ -207,6 +209,10 @@ Settle each one in the slice named, before building the part it affects.
 | S04 | "Edits show everywhere" conflicts with immutable versions. | Settled 2026-12-29: store the expanded step text in each case version. Editing a shared step makes a new version of every case that uses it. |
 | S09 | `evidence_ttl_days` is configurable, but the R2 rule is a fixed 60 days for the prefix. | Keep 60 days fixed and drop the setting until someone needs it. |
 | S10 | FastAPI's `GZipMiddleware` compresses responses only, so it will not unpack compressed SDK uploads. | Unpack request bodies in our own code, with a limit on the unpacked size. |
+
+## Pending fixes
+
+Minor problems that acceptance tests found and that were left for later, with a criterion for each: `docs/specs/pending-fixes.md`.
 
 ## Before the first public deployment
 

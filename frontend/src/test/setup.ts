@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { afterAll, afterEach, vi } from "vitest";
 import { clearSession } from "../lib/session";
 
 // jsdom has <dialog> but not what browsers do with it: the focus goes back to where
@@ -34,3 +34,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+// Signing out above still moves the focus 100 ms later (`keepFocusInPage`). After the
+// last test of a file the page would be gone by then, so wait until it has run.
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 150)));

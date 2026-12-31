@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -8,6 +8,8 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
     field_validator,
 )
 
@@ -19,14 +21,14 @@ KEY_FORMAT = (
 )
 
 
-def _plain_text(value: str) -> str:
+def plain_text(value: str) -> str:
     """One way to write a line break. Otherwise saving in a browser looks like a change."""
     if "\x00" in value:
         raise ValueError("This contains a character that cannot be stored.")
     return value.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _one_line(value: str) -> str:
+def one_line(value: str) -> str:
     return re.sub(r"\s*\n\s*", " ", value)
 
 
@@ -47,11 +49,11 @@ CaseKey = Annotated[
 Title = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
-    AfterValidator(_plain_text),
-    AfterValidator(_one_line),
+    AfterValidator(plain_text),
+    AfterValidator(one_line),
 ]
-Preconditions = Annotated[str, StringConstraints(max_length=5000), AfterValidator(_plain_text)]
-StepText = Annotated[str, StringConstraints(max_length=2000), AfterValidator(_plain_text)]
+Preconditions = Annotated[str, StringConstraints(max_length=5000), AfterValidator(plain_text)]
+StepText = Annotated[str, StringConstraints(max_length=2000), AfterValidator(plain_text)]
 Priority = Literal["low", "medium", "high", "critical"]
 PRIORITIES: tuple[Priority, ...] = get_args(Priority)
 """From the lowest to the highest."""
@@ -68,14 +70,51 @@ class Step(BaseModel):
     action: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
-        AfterValidator(_plain_text),
+        AfterValidator(plain_text),
         Field(description="What to do"),
     ]
     data: Annotated[StepText, Field(description="Test data to use")] = ""
     expected: Annotated[StepText, Field(description="What should happen")] = ""
 
 
-Steps = Annotated[list[Step], Field(max_length=100)]
+_Ignored = Annotated[Any, Field(description="Ignored. The library has the text.")]
+
+
+class SharedStepUse(BaseModel):
+    """A shared step in the steps of a case, by its id. Its own steps are filled in.
+
+    It may be sent the way it was read, with a name and steps, but only the id counts.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    shared_step_id: int
+    name: _Ignored = None
+    steps: _Ignored = None
+    action: _Ignored = None
+    data: _Ignored = None
+    expected: _Ignored = None
+
+
+def _one_kind(value: Any, _: ValidatorFunctionWrapHandler) -> Any:
+    """Checks a step as the kind it is meant to be, so that a mistake is named only once."""
+    if isinstance(value, Step | SharedStepUse):
+        return value
+    is_shared = isinstance(value, dict) and "shared_step_id" in value
+    return (SharedStepUse if is_shared else Step).model_validate(value)
+
+
+MAX_STEPS = 100
+"""In a whole case, with the steps of shared steps."""
+
+StepEntry = Annotated[Step | SharedStepUse, WrapValidator(_one_kind)]
+Steps = Annotated[
+    list[StepEntry],
+    Field(
+        max_length=MAX_STEPS,
+        description="Steps in order. An entry with only a `shared_step_id` puts in a shared step.",
+    ),
+]
 
 
 class CaseCreate(BaseModel):
@@ -137,15 +176,24 @@ class CaseSummary(BaseModel):
     updated_at: datetime
 
 
+class SharedStepInCase(BaseModel):
+    """A shared step with its text as it was when this version was saved."""
+
+    shared_step_id: int
+    name: str
+    """The name it has now, also in an old version."""
+    steps: list[Step]
+
+
 class CaseOut(CaseSummary):
     preconditions: str
-    steps: list[Step]
+    steps: list[Step | SharedStepInCase]
 
 
 SearchText = Annotated[
     str,
     StringConstraints(max_length=200),
-    AfterValidator(_plain_text),
+    AfterValidator(plain_text),
     Field(
         description="A key or words. All words must match, and the last one may be unfinished. "
         "Similar titles come last."
@@ -198,4 +246,4 @@ class VersionSummary(BaseModel):
 
 class VersionOut(VersionSummary):
     preconditions: str
-    steps: list[Step]
+    steps: list[Step | SharedStepInCase]

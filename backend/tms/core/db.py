@@ -1,11 +1,11 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Generator, Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import DateTime, Engine, MetaData, Text, create_engine, func
+from sqlalchemy import DateTime, Engine, MetaData, Select, Text, create_engine, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -70,6 +70,31 @@ def flush_or_conflict(
         if isinstance(cause, psycopg.Error) and cause.diag.constraint_name == constraint:
             raise Conflict(message, field=field) from exc
         raise
+
+
+@contextmanager
+def stream(
+    session: Session, query: Select[*tuple[Any, ...]]
+) -> Iterator[Iterator[tuple[Any, ...]]]:
+    """The rows of one statement, each read when it is needed.
+
+    Other results are in memory as a whole. The connection is busy until the block ends,
+    so the next statement comes after it. An error in the block ends the statement too:
+    left open, it would hold the connection, and the rollback would wait for it forever.
+
+    Only for parameters that the driver takes as they are, such as numbers, texts and
+    lists of them.
+    """
+    connection = session.connection()
+    compiled = query.compile(dialect=connection.dialect)
+    raw = connection.connection.driver_connection
+    if not isinstance(raw, psycopg.Connection):
+        raise TypeError("This needs a psycopg connection")
+    with raw.cursor() as cursor:
+        # The driver calls it an iterator, but only a generator can be closed.
+        rows = cast(Generator[tuple[Any, ...]], cursor.stream(str(compiled), compiled.params))
+        with closing(rows):
+            yield rows
 
 
 def create_database(url: str, *, replace: bool = False) -> bool:
