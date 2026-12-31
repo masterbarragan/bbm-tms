@@ -1,6 +1,6 @@
 # S11 Traceability and RTM
 
-Status: waiting for approval (Gate 1). Written on 2026-12-29, before S08 was built. `/build` checks it against the finished S08 first.
+Status: approved by the user on 2026-12-31, with every suggested answer under "Open questions". Written on 2026-12-29. Checked on 2026-12-31 against the finished S01 to S05. `/build` checks it again against the slices it needs.
 
 RTM is the requirements traceability matrix: which requirement is covered by which cases, and do they pass?
 
@@ -25,6 +25,8 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **AC3 New key while linking.** Mia links `TC-1` to `shop-900`, which is not known yet. After she confirms, it is created as `SHOP-900`.
 - **AC4 Unlink.** Mia removes a link. Case, requirement and results stay. Linking never makes a new case version and never interrupts someone who is editing.
 
+- **AC15 From tags.** Many teams already tag cases with ticket keys. Leo chooses the tags `shop-812` and `shop-900`. The preview shows 1 new requirement, 1 that exists and 38 links. After saving, the cases are linked. The tags stay, and cases tagged later are not linked on their own.
+
 ### The matrix
 
 - **AC5 Latest result.** `TC-1` passed in cycle 11 on Monday and failed in cycle 12 on Tuesday. The matrix shows "Failed", with the cycle, build and date. A result recorded for an older case version is marked "Version 2, now 3".
@@ -42,7 +44,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 ### Access
 
 - **AC13 Roles, isolation, audit.** Sam sees everything and gets `403` for changes. Nothing can be linked across projects (`404`). Adding, changing, linking, unlinking and deleting write audit rows.
-- **AC14 Delete.** Leo can delete a requirement without links. With links the answer is `409`. Mia and all API tokens get `403`.
+- **AC14 Delete.** Leo can delete a requirement without links. With links the answer is `409`. Mia and all API tokens get `403`. Deleting a case that is linked also gives `409`, with the requirement's key and the advice to unlink it first.
 
 "Accept when" in `docs/slices.md` is covered by AC5, AC6 and AC10.
 
@@ -58,6 +60,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 
 - **Latest result:** the one recorded last, among cycles that are not archived and fit the filters. `not_run` and `in_progress` are not results.
 - **Keys:** 1 to 50 letters, numbers, `-`, `_`, `.` or `/`, stored in capitals. They need not look like Jira keys.
+- **Locks:** linking, and deleting a requirement, take the project lock, as deleting a case does. So no link can point to something that is just being deleted.
 - **Title:** up to 200 characters, may be empty. **Address:** starts with `http://` or `https://`, may be empty.
 
 ## Data model
@@ -77,6 +80,7 @@ Under `/api/v1/projects/{project_id}`.
 | Request | Lowest role | Success |
 |---|---|---|
 | `POST /requirements/bulk` `{items, dry_run}` | qa_engineer | `200` `{created, existing}`, up to 500 items. An existing title is never overwritten. |
+| `POST /requirements/from-tags` `{tag_ids, dry_run}` | qa_engineer | `200` `{created, existing, linked}`, up to 100 tags. A tag that is not a valid key gives `422` with its name. |
 | `GET /requirements/{key}` | viewer | `200` requirement with its cases and their latest results |
 | `PATCH /requirements/{key}` `{title, url}` | qa_engineer | `200` requirement |
 | `DELETE /requirements/{key}` | qa_lead, signed-in users only | `204` |
@@ -107,7 +111,7 @@ No new tools, as the guide lists none. `create_test_cycle` accepts `requirement_
 |---|---|---|---|
 | Matrix | Explains the matrix, with "Add requirements" for those who may. With filters: "No requirement matches" and "Clear filters". | "Loading the matrix" | "Try again", with the filters kept |
 | Requirement | "No cases cover this requirement" | "Loading the requirement" | "Requirement not found" with a link to the matrix |
-| Add requirements | n/a | "Checking 20 lines" | Each line that cannot be read, with its number and reason |
+| Add requirements, by pasting or from tags | From tags: tags that look like a ticket key come first. "This project has no tags". | "Checking 20 lines" | Each line that cannot be read, with its number and reason |
 
 States always have a word, not only a colour. The matrix is a real table with headers that screen readers announce. Links to tickets open in a new tab and cannot reach back into the TMS page.
 
@@ -129,3 +133,14 @@ States always have a word, not only a colour. The matrix is a real table with he
 2. **Does "skipped" keep a requirement from passing?** Suggested: yes, it counts as incomplete, because nothing was tested.
 3. **Does a pass on an older case version still count?** Suggested: yes, with a visible mark. The stricter option treats it as not run, which would reset coverage at every small edit.
 4. **Are pasted requirements enough for now?** Suggested: yes. A connection to Jira needs its own slice and a decision about access.
+5. **Should tags with ticket keys become requirements in one step?** Suggested: yes (AC15). In the user's Qase export, all 499 cases have such a tag, with 15 different keys, so the matrix would be filled at once.
+
+## Answers
+
+The user approved the spec on 2026-12-31 and accepted all five suggestions:
+
+1. The `requirements` table is added.
+2. A skipped case keeps its requirement from passing.
+3. A pass on an older case version counts, with a visible mark.
+4. Requirements are pasted in, without a connection to Jira.
+5. Requirements can also be made from tags.

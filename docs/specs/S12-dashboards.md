@@ -1,6 +1,6 @@
 # S12 Dashboards
 
-Status: waiting for approval (Gate 1). Written on 2026-12-29, before S08 was built. `/build` checks it against the finished S08 first.
+Status: approved by the user on 2026-12-31, with every suggested answer under "Open questions". Written on 2026-12-29. Checked on 2026-12-31 against the finished S01 to S05. `/build` checks it again against the slices it needs.
 
 ## Who it is for
 
@@ -14,8 +14,8 @@ The examples use "Web shop" with Leo (QA lead) and Sam (viewer).
 
 ### Overview
 
-- **AC1 At a glance.** The overview shows the number of cases by status and kind, the open cycles with their progress, the pass rate of the last 30 days, and the five most recent cycles.
-- **AC2 Trend.** A chart shows passed, failed and blocked results for each day of the period. The period can be 7, 30 or 90 days, and is in the address.
+- **AC1 At a glance.** The overview shows the number of cases by status and kind, the open manual cycles with their progress, the pass rate of the last 30 days, and the five most recent cycles.
+- **AC2 Trend.** A chart shows passed, failed and blocked results for each day of the period. The period can be 7, 30 or 90 days. The pass rate and the chart can show all cases, only manual ones or only automated ones. Both choices are in the address.
 
 ### Priorities
 
@@ -54,6 +54,7 @@ These are written once in the backend, returned with the numbers, and shown in t
 | Pass rate | Passed divided by passed and failed. Blocked and skipped are shown next to it and do not count. |
 | Not run recently | The latest result is more than 30 days old |
 | Flaky | See below |
+| Manual cycle | One that was not made by a pipeline (S10). Pipeline cycles are never closed, so they would fill the list of open cycles. Before S10, all cycles are manual. |
 | Day | In UTC, which the page says |
 
 **Flaky:** looking at the last 10 passed or failed results of the current case version in the same environment, the result changed from one to the other at least 2 times.
@@ -72,12 +73,12 @@ Under `/api/v1/projects/{project_id}/dashboards`. All need the viewer role.
 
 | Request | Success |
 |---|---|
-| `GET /overview?days=30` | `200` case counts, open cycles, pass rate with its parts, results by day, recent cycles |
+| `GET /overview?days=30&kind=` | `200` case counts, open cycles, pass rate with its parts, results by day, recent cycles |
 | `GET /priorities` | `200` one row for each priority, also those without cases |
 | `GET /health` | `200` definitions, and for each list its total and first 10 cases |
 | `GET /health/{list}?limit=50&cursor=` | `200` `{items, total, next_cursor}`. `list` is `flaky`, `failing`, `never-run` or `stale`. |
 
-`days` is 7, 30 or 90, and anything else gives `422`. The pass rate is `null` when there is nothing to divide. Days without results are left out. No other errors than the existing ones.
+`days` is 7, 30 or 90, `kind` is `manual`, `automated` or left out, and anything else gives `422`. The pass rate is `null` when there is nothing to divide. Days without results are left out. No other errors than the existing ones.
 
 ## MCP
 
@@ -93,7 +94,7 @@ With it the server offers all 12 tools of the guide.
 
 | Screen | Address | What it shows |
 |---|---|---|
-| Overview | `dashboard?days=30` | AC1 and AC2 |
+| Overview | `dashboard?days=30&kind=manual` | AC1 and AC2 |
 | Priorities | `dashboard/priorities` | AC3 as a table with bars |
 | Health | `dashboard/health` | AC4 to AC6 |
 
@@ -101,6 +102,8 @@ With it the server offers all 12 tools of the guide.
 |---|---|---|---|
 | All | No cases: "Nothing to show yet", with links to create or import cases for those who may. No results: the case counts, and "No results yet" with a link to cycles. | "Loading the dashboard". Changing the period keeps the old numbers, marked as updating. | "Try again" for the page. No part shows a zero because of an error. |
 | Health | "No flaky cases" with the rule, and the like for each list | as above | as above |
+
+The pages load again when opened and on return to the tab, never on a timer.
 
 Charts are drawn with our own small SVG components. The guide mentions a chart library, but these pages need only bars.
 
@@ -122,3 +125,14 @@ Charts are drawn with our own small SVG components. The guide mentions a chart l
 2. **Does "blocked" lower the pass rate?** Suggested: no. It is shown next to it, because the product was not tested.
 3. **Should a project open on the dashboard?** Suggested: no, it still opens on the test cases, where most work happens.
 4. **Is it fine to have no chart library?** Suggested: yes. It keeps the app small, and one can be added when a chart needs it.
+5. **Should manual and automated results be told apart?** Suggested: yes, with a filter on the overview that starts at "all". A nightly pipeline adds hundreds of results a day, which would hide how the manual tests are doing.
+
+## Answers
+
+The user approved the spec on 2026-12-31 and accepted all five suggestions:
+
+1. Flaky means at least 2 changes in the last 10 results, for the same case version and environment.
+2. Blocked does not lower the pass rate.
+3. A project still opens on the test cases.
+4. No chart library.
+5. The overview has a filter for manual and automated cases that starts at "all".

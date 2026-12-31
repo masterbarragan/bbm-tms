@@ -1,6 +1,6 @@
 # S07 Suites and plans
 
-Status: waiting for approval (Gate 1). Written on 2026-12-29, before S02 and S03 were built. `/build` checks it against the finished slices first.
+Status: approved by the user on 2026-12-31, with every suggested answer under "Open questions". Written on 2026-12-29. Checked on 2026-12-31 against the finished S01 to S05. `/build` checks it again against the slices it needs.
 
 ## Who it is for
 
@@ -47,6 +47,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **Order of cases:** static suites keep the lead's order. Dynamic suites show the oldest case first.
 - **Sizes:** up to 2,000 cases in a static suite and 50 suites in a plan.
 - **Active plan:** a plan that is not archived.
+- **Locks:** saving a suite or plan takes the project lock, as deleting a case or a tag does. So a suite can never be saved with a case or tag that is being deleted at that moment.
 
 ## Data model
 
@@ -116,6 +117,7 @@ Resources only: `tms://{project_slug}/suites` and `tms://{project_slug}/active-p
 ## Out of scope
 
 - Suites inside suites, folders, and suites that mix a filter with hand-picked cases.
+- Filtering by review state, such as "only approved cases". The search has no such filter yet, and suites use the same filters.
 - Dates, owners and progress of a plan. Progress belongs to cycles (S08).
 - Deleting suites and plans.
 - MCP tools that create suites or plans.
@@ -125,3 +127,11 @@ Resources only: `tms://{project_slug}/suites` and `tms://{project_slug}/active-p
 1. **Who can create suites and plans?** Suggested: QA leads and admins, as `docs/slices.md` says "a lead groups cases". QA engineers can still start a cycle from any suite in S08.
 2. **Should a suite's text search tolerate typing mistakes, as search does?** Suggested: yes, so that the search screen and the suite always agree. The live count shows unwanted matches, and tags are more exact.
 3. **Are a name and suites enough for a plan?** Suggested: yes for now. Dates and owners can follow when someone misses them.
+
+## Answers
+
+The user approved the spec on 2026-12-31 and accepted all three suggestions:
+
+1. QA leads and admins create suites and plans.
+2. The text filter of a suite tolerates typing mistakes, as search does.
+3. A plan has a name, a description and suites. Dates and owners can follow later.

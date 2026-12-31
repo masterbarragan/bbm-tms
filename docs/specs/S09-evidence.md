@@ -1,6 +1,6 @@
 # S09 Evidence
 
-Status: waiting for approval (Gate 1). Written on 2026-12-29, before S08 was built. `/build` checks it against the finished S08 first.
+Status: approved by the user on 2026-12-31, with every suggested answer under "Open questions". Written on 2026-12-29. Checked on 2026-12-31 against the finished S01 to S05. `/build` checks it again against the slices it needs.
 
 ## Who it is for
 
@@ -20,7 +20,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **AC2 Paste.** In the runner Mia presses `Ctrl+V` with a screenshot in the clipboard. It is attached under a name such as `screenshot-1.webp`. Pasting text into the comment still pastes text.
 - **AC3 Straight to storage.** In the browser's network list the file goes to the storage address, and no request to the API contains it.
 - **AC4 Limits first.** A file of 11 MB or a `.exe` file is refused with a message that names the limit or the allowed types. The API answers `422` and gives out no address. The same holds for a script that calls the API directly.
-- **AC5 The limit cannot be cheated.** An upload that has another size or type than announced is never shown as evidence, and its file is removed.
+- **AC5 The limit cannot be cheated.** An upload that has another size or type than announced is never shown as evidence, and its file is removed. This also holds when the client never reports back: the file is removed at the next upload in that project.
 - **AC6 Progress and failure.** Each file shows its progress. If one of three fails, the other two are attached and the failed one offers "Try again". The recorded result is never affected.
 
 ### Opening
@@ -33,7 +33,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 
 - **AC10 Keep.** Leo chooses "Keep permanently" on a file. It shows "Kept permanently", and is still there after 60 days. Mia gets `403`.
 - **AC11 Remove.** Mia removes a screenshot that she attached by mistake, after a confirmation that says it cannot be undone. The file is gone from storage, and the result shows "Removed by Mia Engineer". She cannot remove Leo's files, but Leo can remove hers. API tokens get `403`.
-- **AC12 Closed cycles.** Nothing can be attached or removed in a closed cycle (`409`). Keeping is still possible.
+- **AC12 Closed cycles.** Nothing can be attached or removed in a closed or archived cycle (`409`). Keeping is still possible.
 
 ### Operation
 
@@ -49,16 +49,18 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **Types:** PNG, JPEG, WebP, GIF, MP4, WebM, plain text (`.txt`, `.log`), JSON, ZIP and GZIP. HTML and SVG are refused, because they can run scripts when opened.
 - **Smaller screenshots:** the browser turns PNG and JPEG screenshots into WebP when that makes them smaller and the browser can do it. Otherwise the original is sent.
 - **Expiry:** 60 days after the upload, fixed. The date in our database decides what is shown. R2 may remove the file somewhat later.
+- **Recording again** keeps the files, because they document what was seen before. Each shows when it was added. Files can also be added before there is a result.
+- Attaching never raises the `revision` of a result, so it never gets in the way of someone recording it.
 - **Names** are shown as plain text. The path in storage uses only our own ids and the file's ending.
 
 ## How an upload works
 
 1. The client asks the API for permission, with name, type and size. The API checks role, cycle and limits, and stores a `pending` row.
-2. The API returns an address for one `PUT`, valid for 10 minutes and tied to that type and size.
+2. The API returns an address for one `PUT`, valid for 10 minutes and tied to that type. Cloudflare's documentation promises this for the type, but does not mention the size. The builder tries whether R2 refuses another size too. Step 4 checks it in any case.
 3. The client sends the file to R2.
 4. The client reports back. The API asks R2 for the real size and type. If they match, the row becomes `ready`. If not, the file is removed.
 
-Pending uploads count toward the limit of 20 for 10 minutes and are never shown. Files that were never reported expire with the 60-day rule.
+Pending uploads count toward the limit of 20 for 10 minutes and are never shown. A file that is not reported within that time is removed when someone next asks to upload in the project, so it cannot fill the storage unseen.
 
 ## Data model
 
@@ -112,9 +114,9 @@ Leaving the page during an upload asks first.
 
 ## Infrastructure
 
-- `infra/r2.md`: how to create the bucket and a key that can reach only this bucket, with the lifecycle and CORS rules as files.
-- For development and tests, a local container with S3-compatible storage in `compose.yaml`, and its settings in `.env.example`.
-- **You create the R2 bucket and its key yourself** and enter them in Render. I will not create accounts or handle these secrets. Cloudflare may ask for a payment card to turn on R2, even for the free amount, so please check this first.
+- `infra/r2.md`: how to create the bucket and a key that can reach only this bucket, with the lifecycle and CORS rules as files. CORS allows `PUT` and `GET` from this app only. Signed addresses work only on Cloudflare's own storage domain, not on a custom one.
+- For development and tests, a local container with S3-compatible storage in `compose.yaml`, and its settings in `.env.example`. Worktrees and tests that run side by side share the container but not the bucket. Both CI files start it too.
+- **You create the R2 bucket and its key yourself** and enter them in Render. I will not create accounts or handle these secrets. Turning on R2 needs a checkout in Cloudflare, also for the free amount. Its documentation does not say whether that asks for a payment card.
 
 ## Also changes
 
@@ -131,7 +133,17 @@ Leaving the page during an upload asks first.
 ## Open questions
 
 1. **Is a fixed 60 days right?** Suggested: yes, and `evidence_ttl_days` is dropped from the guide until someone needs it. A setting would promise something the R2 rule does not do.
-2. **Are 10 MB for a file and 20 files right?** Suggested: yes. R2's free amount was 10 GB when I last knew, which 1,000 files of the largest size would fill.
+2. **Are 10 MB for a file and 20 files right?** Suggested: yes. R2 has 10 GB free (checked on 2026-12-31), which 1,000 files of the largest size would fill. Beyond that, Cloudflare charges for storage.
 3. **May a tester remove evidence?** Suggested: only their own, while the cycle is open. A screenshot can show a password, so removing must be possible.
 4. **What uses the permanent `evidences/audit/` area?** The guide names it without saying how files get there. Suggested: the "Keep permanently" button for leads.
 5. **Is a storage container for local development fine?** Suggested: yes. It is free and only runs on your machine. The builder picks a maintained one and tells you which. The real R2 bucket is tried once before the first deployment.
+
+## Answers
+
+The user approved the spec on 2026-12-31 and accepted all five suggestions:
+
+1. Evidence expires after a fixed 60 days, and `evidence_ttl_days` is dropped.
+2. Up to 10 MB for each file and 20 files for each result.
+3. Testers remove only their own files, while the cycle is open. Leads and admins can remove any.
+4. `evidences/audit/` holds what a lead chooses to "Keep permanently".
+5. Local development and tests use a free storage container. The real R2 bucket is tried once before the first deployment.

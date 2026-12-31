@@ -1,6 +1,6 @@
 # S06 Import and export
 
-Status: waiting for approval (Gate 1). Written on 2026-12-29, before S02 and S03 were built. `/build` checks it against the finished slices first.
+Status: approved by the user on 2026-12-31, with the answers under "Answers". Written on 2026-12-29. Checked on 2026-12-31 against the finished S01 to S05. `/build` checks it again against the slices it needs.
 
 ## Who it is for
 
@@ -24,7 +24,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **AC7 Once only.** Sending the same request twice with the same `Idempotency-Key`, also at the same moment, imports once, and both get the same result. The same key with other content gives `409`.
 - **AC8 Keys.** A case whose key exists is updated, and gets a new version only if its title, preconditions or steps differ. An unknown key creates a case with that key. No key creates a case with an automatic one, and the preview warns that importing the file again would create it again. With the prefix `SHOP-`, the plain id `12` becomes `SHOP-12`.
 - **AC9 Fields left out.** A field without a column keeps its value in cases that exist. An empty cell in a mapped column clears the value, or gives the default for priority, kind and status.
-- **AC10 Too big.** A file over 5 MB gives `413`, and the wizard says so before sending it. A file with more than 5,000 cases gives `422`.
+- **AC10 Too big.** A file over 5 MB gives `413`, and the wizard says so before sending it. A file just under 5 MB with many quotes and line breaks is accepted. A file with more than 5,000 cases gives `422`.
 - **AC11 Real files.** Files in UTF-8 with or without a byte order mark, and in Windows-1252, separated by commas, semicolons or tabs, show accents such as "contraseña" correctly in the preview.
 
 ### Export
@@ -37,14 +37,53 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 
 - **AC15 Roles, isolation, audit.** Mia and Sam get `403` for preview and import. Someone outside the project gets `404` for all routes. A key from another project is never matched. Each case that is created or changed writes an audit row, and so does the import itself.
 
+### Side effects and speed
+
+- **AC16 Approvals.** If the file changes the title, preconditions or steps of approved cases, the preview says so, such as "4 approved cases will need a new review", and marks them. After applying they are "Not approved", as after any edit.
+- **AC17 Speed.** Importing 2,000 new cases with 5 steps each takes under 20 seconds locally, and the number of database statements does not grow with the number of cases.
+
+### Qase
+
+- **AC18 A Qase export.** The wizard recognises a Qase export by its headers and suggests the whole mapping under "Qase layout". With the prefix `SHOP-` filled in, the user's own export of 499 cases previews as 499 new and 0 errors, with all 3,120 steps in order, and quotes, slashes and accents as they look in Qase. Its 84 suite rows are named as such and are not errors.
+- **AC19 Nothing is lost silently.** Before applying, the wizard lists every column with content that will not be imported, with the number of cases that use it.
+
 "Accept when" in `docs/slices.md` is covered by AC1, AC5, AC7, AC10, AC13 and AC14.
 
 ## Rules
 
 - **What counts as one case with one row per step:** a row with a key or a title starts a case. The rows below with the same key, or with both cells empty, add steps to it.
+- **Rows that are not cases:** a row without key, title and steps is skipped and counted, not added to the case above it.
 - **Errors on a row:** a field that breaks an S02 or S03 rule, a key used twice in the file, or a key of an archived case ("Restore it first").
+- **Writing many cases:** the import holds the project lock until it is done, so other changes to cases and tags in that project wait. Saving case by case, as the editor does, takes several statements for each and would make them wait too long. The import therefore writes in bulk, as editing a shared step does, and follows the same rules for versions, approvals, search text and `revision`.
+- **Keys of deleted cases** can be used again, as when typing one. Automatic keys still pass them over.
 - **Shared steps:** the file holds the full text. If it equals the case's current steps, the link stays. If not, the steps are replaced by normal ones, and the preview warns that the case loses its link.
 - **Leaving out the leading `'`:** export adds a `'` before a risky cell. Import removes it only from files with the exact headers of a TMS export.
+
+## Qase layout
+
+Taken from a real export of 2026-12-31. It has one row for each case, UTF-8 without a byte order mark, commas, and 26 columns that start with `v2.id`. Rows for suites come among them: `v2.id` and `title` are empty and `suite_without_cases` is `1`. They may have fewer columns than the header.
+
+Steps are in three cells, `steps_actions`, `steps_result` and `steps_data`. Each has one numbered line for each step, with the text in quotes and escaped as in JSON:
+
+```text
+1. "Open `\/cart` and press \"Pay\"."
+2. "Enter the card number."
+```
+
+The numbers join the three cells. If they do not match, the row is an error.
+
+| Qase | TMS |
+|---|---|
+| `v2.id`, a plain number | key, with the prefix. The prefix is suggested from a file name such as `SHOP-2026-12-31.csv`. |
+| `title`, `tags`, `priority` | the same field |
+| `description`, `preconditions`, `postconditions` | preconditions, see question 5. A cell with only `None` counts as empty. |
+| `automation` | kind: `automated` is `automated`, `is-not-automated` is `manual` |
+| `status` | status: `actual` is `active` |
+| `suite`, `suite_id`, `suite_parent_id` | a tag with the path, see question 6 |
+| `severity`, `type`, `behavior`, `layer` | nothing, or tags, see question 7 |
+| `is_flaky`, `is_muted`, `milestone`, `parameters`, `steps_type` | nothing. AC19 lists them when they have content other than `no` or `classic`. |
+
+Values that the real file does not have, such as other states or Gherkin steps, are not guessed. Unknown values go through AC3, and a case with another `steps_type` than `classic` is an error on its row.
 
 ## Data model
 
@@ -70,12 +109,14 @@ Both import requests send:
   "format": "csv",
   "content": "Key,Name,Priority\nSHOP-T1,Pay,Blocker\n",
   "mapping": {
-    "columns": {"Key": "key", "Name": "title", "Priority": "priority"},
+    "columns": {"Key": "key", "Name": "title", "Priority": "priority", "Area": "tag"},
     "values": {"priority": {"Blocker": "critical"}},
     "key_prefix": ""
   }
 }
 ```
+
+Several columns may go to `preconditions`. Each part then starts with the name of its column. A column that goes to `tag` adds a tag such as `area: checkout`.
 
 A preview may leave out `mapping`. `POST /import` also needs the `preview_hash`, and `skip_errors: true` if there are errors. The hash covers the content, the mapping and the planned outcome, so the server compares its new plan with the promised one without storing previews.
 
@@ -112,12 +153,12 @@ The preview can be filtered by outcome. Leaving the wizard before applying asks 
 
 ## Also changes
 
-- `ROLE_ABILITIES`, and the rule in `CLAUDE.md` that one body limit covers all routes: the two import routes get `MAX_IMPORT_BYTES`, 5 MB by default.
-- Example files in the tests for both step layouts.
+- `ROLE_ABILITIES`, and the rule in `CLAUDE.md` that one body limit covers all routes: the two import routes get `MAX_IMPORT_BYTES`, 5 MB by default, for the file. The request around it may have twice that size, because JSON writes quotes and line breaks with an extra character.
+- Example files in the tests for both step layouts and for Qase, with invented content. The user's own export is used only on this machine and never committed, because the repository is public.
 
 ## Out of scope
 
-- Connecting to the Zephyr or Qase API, and importing their folders, attachments, runs or history.
+- Connecting to the Zephyr or Qase API, and importing their attachments, runs or history. Folders become tags at most (question 6).
 - Excel files. Save them as CSV first.
 - Saved mappings, undoing an import, and a page with past imports.
 - Exporting old versions, reviews or audit data.
@@ -129,3 +170,18 @@ The preview can be filtered by outcome. Leaving the wizard before applying asks 
 2. **Who can import?** Suggested: QA leads and admins, because one file can change hundreds of cases.
 3. **What happens to rows with errors?** Suggested: they are skipped after an explicit tick. The alternative refuses the file until every row is right.
 4. **Is 5 MB the right limit?** Suggested: yes. The current 1 MB for all requests may be too small for 2,000 cases, and Render's free plan has little memory.
+5. **Where do Qase's description and postconditions go?** The TMS has no such fields. In the real file, all 499 cases have a description and 292 have postconditions. Suggested: join them with the preconditions, each part under its own heading. The longest result has 1,366 of 5,000 characters. The alternative adds two real fields to test cases, which also changes the editor, versions, search, comparison and MCP, and should be a slice of its own.
+6. **Should Qase suites become tags?** Suggested: yes, one tag with the path, such as `suite: ui/test_cart.py`, with a tick to turn it off. Otherwise the grouping is lost. In S07 a dynamic suite can then use the tag. The real file gives 81 such tags.
+7. **What about severity, type, behavior and layer?** Suggested: not imported unless chosen in the wizard, where each can become a tag such as `type: security`. AC19 shows what is left out.
+
+## Answers
+
+The user, on 2026-12-31:
+
+1. There is no Zephyr export. The user gave a real one from Qase, described under "Qase layout". For Zephyr only the general layouts in AC4 are tested.
+2. QA leads and admins can import.
+3. Rows with errors are skipped after an explicit tick.
+4. The limit is 5 MB.
+5. Description and postconditions are joined with the preconditions, each part under its own heading.
+6. Qase suites become tags with their path, with a tick to turn it off.
+7. Severity, type, behavior and layer are not imported unless chosen in the wizard, where each can become a tag.
