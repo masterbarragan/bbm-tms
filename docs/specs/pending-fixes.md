@@ -27,6 +27,38 @@ Small problems that acceptance tests found in finished features and that were le
 | F10 | S04 | Only the headline of a conflict message is in view | S04 run 02, P5 | open |
 | F11 | S04 | Enter in "Name" changes test cases before the notice was in view | S04 run 02, P6 | open |
 | F12 | S04 | After losing the role, "Save" seems to do nothing | S04 run 02, P7 | open |
+| F13 | S05 | A review opened again within about 10 seconds can show its old state | S05 run 02, P9 | open |
+| F14 | S05 | A typed comment is lost when its writer is removed from the project | S05 run 02, P10 | open |
+| F15 | S05 | After a refused submission, a quick second Enter skips the message | S05 run 02, P11 | open |
+| F16 | S05 | On a phone, part of the version history is outside the window | S05 run 02, P6 | open |
+| F17 | S02 | Enter twice on "Archive" archives the test case and restores it | S05 run 02 | open |
+| F18 | S04 | A speed test can fail when the disk is slow | Checks of S05 | open |
+
+## Case reviews (S05)
+
+### F13 Show the current state of a review
+
+- **Problem:** Leo has a review open while Mia archives the test case. She restores it, and the queue lists it again. When Leo opens the review a few seconds later, it still says that the case is archived. Opening it once more helps.
+- **Suggested fix:** always ask again when a review is opened, as the queue does.
+- **AC13:** in the situation above, and after withdrawing and submitting again, the review shows the current state as soon as it has loaded. Nobody can decide before that.
+
+### F14 Keep a comment when its writer leaves the project
+
+- **Problem:** Nora types a comment, and an admin removes her from the project. When she sends it, she reads that she is no longer a member, but her text is gone.
+- **Suggested fix:** keep the text on the screen to copy, as after losing a role.
+- **AC14:** Nora reads why her comment was not sent and can copy it. The same is true on the review page and in the submit dialog. Nothing of the project is shown any more.
+
+### F15 Do not skip the message of a refused submission
+
+- **Problem:** the test case changes while the submit dialog is open. "Submit for review" becomes "Go on with version 3", so a quick second Enter presses that and the message is gone. If the key belongs to another test case by then, the comment is lost too. Nothing is submitted.
+- **Suggested fix:** move the focus to the message when a submission is refused.
+- **AC15:** after pressing Enter twice, up to 0.8 seconds apart, the message is still there, and so is the comment. A screen reader announces the message.
+
+### F16 Fit the version history on a phone
+
+- **Problem:** at 375 px the version history on the page of a test case is 704 px wide. "Approved" and "Compare with version" are out of sight until the table is swiped.
+- **Suggested fix:** show each row as a block with its column names, as the review queue does.
+- **AC16:** at 375 px every value and link of the version history can be read and used without scrolling sideways. It is still a table for a screen reader.
 
 ## Shared steps (S04)
 
@@ -72,6 +104,12 @@ Small problems that acceptance tests found in finished features and that were le
 - **Suggested fix:** the same as for F6: say it where the person is.
 - **AC12:** Mia reads in view that her role changed and that nothing was saved. Her text stays readable, so she can copy it. The same is true in the test case editor.
 
+### F18 A speed test that does not depend on the disk
+
+- **Problem:** the test that edits a shared step used in 500 test cases allows 5 seconds. Alone the edit takes about 0.8 seconds. In full runs it took 11 to 15 seconds a few times. In the one that was looked into, the disk of the database had stalled for 8 and 11 seconds. S05 and `main` are equally fast.
+- **Suggested fix:** keep the check on the number of statements, and judge the time by the best of a few tries.
+- **AC18:** the test still fails when the edit needs a statement for each test case. It passes in ten full runs in a row.
+
 ## Tags and search (S03)
 
 ### F5 Keep the changed rows in view after a bulk change
@@ -107,6 +145,12 @@ Small problems that acceptance tests found in finished features and that were le
 - **Suggested fix:** say after a few seconds that waking the server can take a minute, wherever a list loads more. Keep the long wait itself, because a sleeping server on the free plan needs it.
 - **AC9:** with the server down, every "Load more" says within 10 seconds that the server may be waking up. When it gives up, it offers "Try again", and the rows that were already loaded stay.
 
+### F17 Archive with one press, and not restore with the next
+
+- **Problem:** pressing Enter twice on "Archive" archives the test case and restores it at once, because "Restore" takes the place of the button. No message says so. "Restore" has the same problem.
+- **Suggested fix:** move the focus to the text that says what happened, as after submitting for review.
+- **AC17:** after pressing Enter twice on "Archive", up to 0.8 seconds apart, the test case is archived. The same is true for "Restore". A screen reader announces the result.
+
 ## For every fix
 
 - It has a test that fails without it, or a measurement in a real browser where a test cannot see it.
@@ -125,4 +169,4 @@ Small problems that acceptance tests found in finished features and that were le
 
 ## Answers
 
-- **When should these be fixed?** The user, on 2026-12-31: "After S04 is accepted". All together in one round, on a branch of its own. The points of S04 do not hold up accepting it. F10 to F12 were added after this answer.
+- **When should these be fixed?** The user, on 2026-12-31: "After S04 is accepted". All together in one round, on a branch of its own. The points of S04 do not hold up accepting it. F10 to F12 were added after this answer. Later that day the user put the round off with "Not now". F13 to F18 were added when S05 was accepted.

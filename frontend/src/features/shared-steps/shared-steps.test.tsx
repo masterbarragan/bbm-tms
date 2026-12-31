@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { UserEvent } from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { expireSession, type User } from "../../lib/session";
-import { apiError, expectAccessible, fakeApi, openApp } from "../../test/app";
+import { apiError, expectAccessible, fakeApi, NOT_REVIEWED, openApp } from "../../test/app";
 
 const MIA: User = { id: 3, email: "mia@example.com", name: "Mia", is_superadmin: false };
 const step = (action: string, data = "", expected = "") => ({ action, data, expected });
@@ -37,6 +37,7 @@ const CASE = {
   created_at: SIGN_IN.created_at,
   updated_by: "Mia",
   updated_at: SIGN_IN.created_at,
+  review: NOT_REVIEWED,
 };
 const CASES = "/api/v1/projects/1/test-cases";
 const URL = "/api/v1/projects/1/shared-steps";

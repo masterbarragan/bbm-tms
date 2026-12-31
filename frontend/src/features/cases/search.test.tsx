@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { User } from "../../lib/session";
-import { apiError, expectAccessible, fakeApi, openApp } from "../../test/app";
+import { apiError, expectAccessible, fakeApi, NOT_REVIEWED, openApp } from "../../test/app";
 
 const MIA: User = { id: 3, email: "mia@example.com", name: "Mia", is_superadmin: false };
 const URL = "/api/v1/projects/1/test-cases";
@@ -20,6 +20,7 @@ const item = (number: number, title = `Case ${number}`, tags: string[] = []) => 
   created_at: "2026-12-29T10:00:00Z",
   updated_by: "Mia",
   updated_at: "2026-12-29T10:00:00Z",
+  review: NOT_REVIEWED,
 });
 const page = (items: unknown[], total = items.length, next_cursor: string | null = null) => ({
   body: { items, total, next_cursor },

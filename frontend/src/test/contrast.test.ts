@@ -21,6 +21,8 @@ test.each([
   ["ink", "paper"],
   ["ink", "wash"],
   ["ink", "notice"],
+  ["ink", "added"],
+  ["ink", "removed"],
   ["ink-soft", "paper"],
   ["ink-soft", "wash"],
   ["brand", "paper"],

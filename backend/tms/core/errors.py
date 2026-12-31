@@ -41,6 +41,12 @@ class NotFound(AppError):
     code = "not_found"
 
 
+class CaseNotFound(NotFound):
+    """The test case itself is not there, and not its project or one of its versions."""
+
+    code = "case_not_found"
+
+
 class Conflict(AppError):
     status = 409
     code = "conflict"
@@ -50,6 +56,12 @@ class StaleRevision(Conflict):
     """Someone else changed the thing since the caller read it."""
 
     code = "stale_revision"
+
+
+class StaleVersion(Conflict):
+    """The review is about a version of the test case that is not the current one."""
+
+    code = "stale_version"
 
 
 class Invalid(AppError):

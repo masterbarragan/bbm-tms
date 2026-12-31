@@ -3,7 +3,7 @@ import type { UserEvent } from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { setNotice, setPageNotice } from "../../lib/notice";
 import { expireSession, type User } from "../../lib/session";
-import { ANA, apiError, expectAccessible, fakeApi, openApp } from "../../test/app";
+import { ANA, apiError, expectAccessible, fakeApi, NOT_REVIEWED, openApp } from "../../test/app";
 
 const MIA: User = { id: 3, email: "mia@example.com", name: "Mia", is_superadmin: false };
 const LEO: User = { id: 2, email: "leo@example.com", name: "Leo", is_superadmin: false };
@@ -30,6 +30,7 @@ const CASE = {
   created_at: "2026-12-29T10:00:00Z",
   updated_by: "Mia",
   updated_at: "2026-12-29T10:00:00Z",
+  review: NOT_REVIEWED,
 };
 const history = (...versions: number[]) =>
   versions.map((version) => ({

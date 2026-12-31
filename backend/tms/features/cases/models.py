@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
@@ -35,6 +36,23 @@ class TestCase(CreatedAt, Base):
         CheckConstraint("priority IN ('low', 'medium', 'high', 'critical')", name="priority"),
         CheckConstraint("kind IN ('manual', 'automated')", name="kind"),
         CheckConstraint("status IN ('draft', 'active')", name="status"),
+        CheckConstraint(
+            "review_status IN ('none', 'pending', 'changes_requested', 'approved')",
+            name="review_status",
+        ),
+        # Whatever writes a new version and forgets to take back the approval fails here.
+        CheckConstraint(
+            "review_status <> 'approved' OR reviewed_version IS NOT DISTINCT FROM current_version",
+            name="approval_is_current",
+        ),
+        # Serves the review queue, longest waiting first.
+        Index(
+            "ix_test_cases_review_queue",
+            "project_id",
+            "submitted_at",
+            "id",
+            postgresql_where=text("review_status = 'pending'"),
+        ),
         # Serves the list. PostgreSQL reads it backwards for newest first.
         Index("ix_test_cases_project_id_is_archived_id", "project_id", "is_archived", "id"),
         # Without fastupdate, new entries go straight into the index. Otherwise they
@@ -77,6 +95,14 @@ class TestCase(CreatedAt, Base):
     created_by_ref: Mapped[str]
     updated_by_ref: Mapped[str]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    review_status: Mapped[str] = mapped_column(server_default="none")
+    reviewed_version: Mapped[int | None]
+    """The last approved version. It stays when the case changes, unlike the status."""
+    approved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None]
+    submitted_by_ref: Mapped[str | None]
+    """Set only while the case is waiting for review, like `submitted_at`."""
+    submitted_at: Mapped[datetime | None]
     # Only for searching, and never loaded with a case: they can be long.
     # `search_columns` in the service fills the first two.
     search_title: Mapped[str] = mapped_column(deferred=True)
@@ -95,6 +121,8 @@ class TestCaseVersion(CreatedAt, Base):
         ForeignKeyConstraint(
             ["project_id", "test_case_id"], ["test_cases.project_id", "test_cases.id"]
         ),
+        # For the foreign key of a review.
+        UniqueConstraint("project_id", "test_case_id", "version"),
         # Finds the versions that use a shared step, by its id inside the JSON.
         Index(
             "ix_test_case_versions_steps_json",

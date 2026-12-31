@@ -6,7 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { request } from "../../lib/api";
 import { projectKey, useProject, type Project } from "../../lib/projects";
-import type { Step } from "../cases/api";
+import { queueKey, type Step } from "../cases/api";
 
 export interface SharedStepSummary {
   id: number;
@@ -110,6 +110,7 @@ export function useUpdateSharedSteps() {
       for (const name of ["shared-step", "case", "case-list"]) {
         void queryClient.invalidateQueries({ queryKey: projectKey(project, name) });
       }
+      void queryClient.invalidateQueries({ queryKey: queueKey(project) });
     },
     forgetLists,
     /** Call it once no page of the shared step is open. */

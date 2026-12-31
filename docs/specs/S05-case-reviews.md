@@ -127,3 +127,16 @@ The user approved the spec on 2026-12-29 and accepted all three suggestions:
 1. AI agents can comment and ask for changes. Only a signed-in person approves.
 2. A lead can approve their own case, shown as "Approved by its author".
 3. A waiting case that is edited stays in the queue with its new version. Approving an outdated version is refused.
+
+## Settled during the build
+
+Added on 2026-12-31. The user approved these points with the slice on 2026-12-31.
+
+- **Deleting:** a case with any entry in its review history cannot be deleted (`409` `conflict`), because AC8 says that no entry can be deleted. It can be archived. A case that was never reviewed keeps the delete rule of S02.
+- **`case_created_at`:** `POST /reviews` also takes the `created_at` of the case that was read. It is required to approve, and optional otherwise. Without it, an approval could land on a new case that has the key of a deleted one.
+  `submit-review` and `withdraw-review` take it too, always optional. The MCP tool does not have it.
+- **`case_not_found`:** a missing test case is still a `404` with the same message, but its code is now `case_not_found`, for the API and MCP. The app needs this to tell a deleted case from a lost membership.
+- **"Approved by its author"** means that the person who approves also saved that version.
+- **Withdrawing:** any QA engineer can withdraw a waiting case, not only the person who submitted it.
+- **After "Changes requested"** a case can be submitted again without an edit.
+- **Large comparisons:** when texts are too long or too different to compare word by word, they are shown whole, the old one first, and the page says so.

@@ -10,7 +10,7 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 | S02 | Test cases and versions | S01 | done |
 | S03 | Tags and search | S02 | done |
 | S04 | Shared steps | S02 | done |
-| S05 | Case reviews | S02 | ready |
+| S05 | Case reviews | S02 | done |
 | S06 | Import and export | S03 | spec |
 | S07 | Suites and plans | S03 | spec |
 | S08 | Cycles and execution runner | S04, S07 | spec |
@@ -89,6 +89,8 @@ A user writes a step group once and reuses it in many cases.
   - A case cannot reference a shared step from another project.
 
 ## S05 Case reviews
+
+Accepted: 2026-12-31
 
 An author submits a case and a lead approves it or asks for changes.
 

@@ -11,6 +11,8 @@
   --danger: #ab2323;
   --danger-dark: #861a1a;
   --notice: #e6eefa;
+  --added: #dcf2e0;
+  --removed: #fbe4e2;
   --radius: 6px;
   color: var(--ink);
   background: var(--wash);
@@ -535,6 +537,10 @@ dialog {
   gap: 0.5rem;
 }
 
+.page-actions > .hint {
+  align-self: center;
+}
+
 /* These stay off until the steps change. Nothing is in progress. */
 .steps .button[aria-disabled="true"],
 #add-step[aria-disabled="true"],
@@ -706,6 +712,160 @@ fieldset.shared-group {
   display: grid;
   gap: 0.75rem;
   border-color: var(--danger);
+}
+
+/* Reviews */
+
+.sidebar a:has(.count) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.count {
+  padding: 0 0.5rem;
+  border-radius: 1rem;
+  background: var(--brand);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.review-card,
+.outcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  max-width: 56rem;
+  margin-bottom: 1.25rem;
+}
+
+/* Names and comments are typed text. */
+.review-card,
+.outcome,
+.reviews,
+.changes,
+.facts dd,
+.name {
+  overflow-wrap: anywhere;
+}
+
+.name {
+  min-width: 6rem;
+}
+
+.outcome {
+  border-color: var(--brand);
+}
+
+.outdated {
+  max-width: 56rem;
+  margin-top: 1.25rem;
+}
+
+.changes {
+  margin-top: 1.25rem;
+}
+
+.same-versions {
+  font-weight: 600;
+}
+
+.compare-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 1rem;
+  max-width: 56rem;
+}
+
+.compare-choice select {
+  width: 100%;
+}
+
+/* The plus, the minus and the lines mark the words. The colour only helps. */
+ins,
+del {
+  padding: 0 0.125rem;
+  border-radius: 2px;
+  color: var(--ink);
+}
+
+ins {
+  background: var(--added);
+  text-decoration: underline;
+}
+
+del {
+  background: var(--removed);
+  text-decoration: line-through;
+}
+
+.mark {
+  display: inline-block;
+  margin-right: 0.125rem;
+  font-weight: 700;
+}
+
+.step-mark {
+  margin-left: 0.375rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius);
+  background: var(--notice);
+  font-size: 0.8125rem;
+}
+
+.added-step,
+.removed-step,
+.changed-step {
+  border-left: 0.25rem solid var(--brand);
+}
+
+.added-step .step-mark {
+  background: var(--added);
+}
+
+.removed-step {
+  border-left-style: dashed;
+}
+
+.removed-step .step-mark {
+  background: var(--removed);
+}
+
+.shared-line {
+  margin-bottom: 0.5rem;
+}
+
+.feedback {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.feedback-problem:empty {
+  display: none;
+}
+
+.feedback-closed {
+  font-weight: 600;
+}
+
+.reviews {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reviews > li {
+  padding: 0.75rem 1rem;
+}
+
+.reviews .plain-text {
+  margin-top: 0.5rem;
 }
 
 /* Tags, filters and search */
@@ -1072,5 +1232,39 @@ dialog form {
   .inline-form > .button,
   .filter-row > .button {
     margin-top: 0;
+  }
+
+  /* Each row becomes a block with the names of the columns in it. */
+  .stacked,
+  .stacked :is(tbody, tr, td) {
+    display: block;
+  }
+
+  .stacked thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .stacked tr {
+    padding: 0.5rem;
+  }
+
+  .case-table.stacked td {
+    position: relative;
+    padding-block: 0.125rem;
+    padding-left: 8rem;
+  }
+
+  .stacked td::before {
+    position: absolute;
+    left: 0.5rem;
+    content: attr(data-label);
+    /* Not read aloud: the header of the column is. */
+    content: attr(data-label) / "";
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
   }
 }

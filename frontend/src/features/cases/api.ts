@@ -1,5 +1,5 @@
 import { queryOptions, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { request } from "../../lib/api";
+import { ApiError, request } from "../../lib/api";
 import { projectKey, useProject, type Project } from "../../lib/projects";
 import { tagsQuery } from "../tags/api";
 
@@ -78,9 +78,26 @@ export interface CaseSummary {
   updated_at: string;
 }
 
+export interface CaseReview {
+  /** `approved` is always about the current version. */
+  status: "none" | "pending" | "changes_requested" | "approved";
+  /** The last approved version. The case may have changed since. */
+  approved_version: number | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  /** The approver also saved that version. */
+  approved_by_author: boolean;
+  /** This and the next one only while it is waiting. */
+  submitted_by: string | null;
+  submitted_at: string | null;
+  /** Something is in its reviews, even if only a comment. It can no longer be deleted. */
+  has_history: boolean;
+}
+
 export interface TestCase extends CaseSummary {
   preconditions: string;
   steps: CaseStep[];
+  review: CaseReview;
 }
 
 export interface CaseList {
@@ -101,6 +118,10 @@ export interface Version extends VersionSummary {
   steps: CaseStep[];
 }
 
+/** The case is not there. A 404 can also be about the project, or come from a gateway. */
+export const isDeleted = (error: unknown) =>
+  error instanceof ApiError && error.code === "case_not_found";
+
 /** The key in the address may be in small letters. */
 export const casesUrl = (project: Project, key?: string) =>
   `/api/v1/projects/${project.id}/test-cases${key ? `/${encodeURIComponent(key.toUpperCase())}` : ""}`;
@@ -108,6 +129,9 @@ export const casesUrl = (project: Project, key?: string) =>
 export const listKey = (project: Project) => projectKey(project, "case-list");
 export const caseKey = (project: Project, key: string) =>
   projectKey(project, "case", key.toUpperCase());
+
+/** The cases that wait for a review. What changes a case can change them too. */
+export const queueKey = (project: Project) => projectKey(project, "review-queue");
 
 export const loadCase = (project: Project, key: string, signal?: AbortSignal) =>
   request<TestCase>(casesUrl(project, key), { signal });
@@ -125,9 +149,15 @@ export const versionsQuery = (project: Project, key: string) =>
       request<VersionSummary[]>(`${casesUrl(project, key)}/versions`, { signal }),
   });
 
-export const versionQuery = (project: Project, key: string, version: string) =>
+/** With `createdAt`, text of a deleted case is never taken for that of a new one with its key. */
+export const versionQuery = (
+  project: Project,
+  key: string,
+  version: string,
+  createdAt?: string,
+) =>
   queryOptions({
-    queryKey: [...caseKey(project, key), "versions", version],
+    queryKey: [...caseKey(project, key), "versions", version, createdAt],
     queryFn: ({ signal }) =>
       request<Version>(`${casesUrl(project, key)}/versions/${version}`, { signal }),
   });
@@ -152,6 +182,7 @@ export function useUpdateCases() {
     void queryClient.invalidateQueries({ queryKey: caseKey(project, saved.key) });
     // It may have brought a new one, and the numbers of cases change.
     void queryClient.invalidateQueries({ queryKey: tagsQuery(project).queryKey });
+    void queryClient.invalidateQueries({ queryKey: queueKey(project) });
     reloadShared();
   };
   /** The lists load again when they are opened: a case came, went or moved. */

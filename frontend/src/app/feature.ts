@@ -12,6 +12,11 @@ export interface NavItem {
   /** Lowest project role that sees the item. The server still checks. */
   role?: Role;
   superadmin?: boolean;
+  /**
+   * Behind the label of a project item, such as a number. Like `projectBar` it is outside
+   * the page. It is always on screen, so it loads its data on every page of the project.
+   */
+  Badge?: ComponentType<{ project: Project }>;
 }
 
 /**

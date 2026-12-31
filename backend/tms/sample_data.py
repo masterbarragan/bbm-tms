@@ -17,9 +17,11 @@ from tms.features.accounts.models import User
 from tms.features.accounts.schemas import UserCreate
 from tms.features.cases import service as cases
 from tms.features.cases.models import TestCase, TestCaseVersion
-from tms.features.cases.schemas import SharedStepUse
+from tms.features.cases.schemas import CaseUpdate, SharedStepUse
 from tms.features.projects import service as projects
 from tms.features.projects.models import Project, ProjectMember
+from tms.features.reviews import service as reviews
+from tms.features.reviews.schemas import ReviewSubmit
 from tms.features.shared_steps import service as shared_steps
 from tms.features.shared_steps.models import SharedStep
 from tms.features.tags import service as tags
@@ -205,6 +207,8 @@ def _seed_cases(session: Session, slug: str) -> int:
         # The members may have changed since the project was made.
         return people.get(email) or next(iter(people.values()))
 
+    leads = _people_who_write(session, project_id, Role.QA_LEAD)
+
     for sample in samples:
         author = person(sample.author)
         data = sample.data
@@ -212,7 +216,16 @@ def _seed_cases(session: Session, slug: str) -> int:
             data = data.model_copy(update={"steps": [shared[sample.starts_with], *data.steps]})
         case = cases.create_case(session, author, project_id, data)
         for email, edit in sample.edits:
-            cases.update_case(session, person(email), project_id, case.key, edit)
+            if isinstance(edit, CaseUpdate):
+                cases.update_case(session, person(email), project_id, case.key, edit)
+            elif isinstance(edit, ReviewSubmit):
+                reviews.submit_review(session, person(email), project_id, case.key, edit)
+            elif leads:
+                lead = leads.get(email) or next(iter(leads.values()))
+                about_this = edit.model_copy(update={"case_created_at": case.created_at})
+                reviews.add_review(session, lead, project_id, case.key, about_this)
+            else:
+                break  # Nobody can decide, so it goes on waiting.
         if sample.archived:
             cases.archive_case(session, author, project_id, case.key)
     return len(samples)
@@ -308,15 +321,18 @@ def _project_id(session: Session, slug: str) -> int:
     return session.scalars(select(Project.id).where(Project.slug == slug)).one()
 
 
-def _people_who_write(session: Session, project_id: int) -> dict[str, Principal]:
-    """The members who may write test cases, by email. Admins come first."""
+def _people_who_write(
+    session: Session, project_id: int, needed: Role = Role.QA_ENGINEER
+) -> dict[str, Principal]:
+    """The members who may write test cases, or who have the `needed` role, by email.
+    Admins come first."""
     rows = session.execute(
         select(User, ProjectMember.role)
         .join(ProjectMember, ProjectMember.user_id == User.id)
         .where(ProjectMember.project_id == project_id)
         .order_by(User.id)
     )
-    writers = [(user, Role(role)) for user, role in rows if Role(role).includes(Role.QA_ENGINEER)]
+    writers = [(user, Role(role)) for user, role in rows if Role(role).includes(needed)]
     writers.sort(key=lambda writer: writer[1] is not Role.ADMIN)
     return {user.email: UserPrincipal(user) for user, _ in writers}
 

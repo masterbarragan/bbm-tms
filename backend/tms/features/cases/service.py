@@ -7,6 +7,7 @@ from sqlalchemy import (
     ColumnElement,
     Text,
     and_,
+    case,
     cast,
     column,
     delete,
@@ -17,19 +18,20 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from tms.access import Principal, Role, check_again, lock_project, open_project, require_user
 from tms.actors import actor_names
 from tms.core import audit
 from tms.core.db import flush_or_conflict
-from tms.core.errors import Conflict, NotFound, StaleRevision
+from tms.core.errors import CaseNotFound, Conflict, NotFound, StaleRevision
 from tms.core.words import plain_words
 from tms.features.cases.models import DeletedCaseKey, TestCase, TestCaseVersion
 from tms.features.cases.schemas import (
     MAX_STEPS,
     CaseCreate,
     CaseOut,
+    CaseReview,
     CaseSummary,
     CaseUpdate,
     SharedStepInCase,
@@ -39,6 +41,7 @@ from tms.features.cases.schemas import (
     VersionSummary,
 )
 from tms.features.projects.models import Project
+from tms.features.reviews.models import TestCaseReview
 from tms.features.shared_steps.models import SharedStep
 from tms.features.shared_steps.usage import SHARED_NAMES, hold_shared_steps
 from tms.features.tags.models import TestCaseTag
@@ -58,6 +61,29 @@ StoredSteps = list[dict[str, Any]]
 OF_CASE = and_(
     TestCaseVersion.project_id == TestCase.project_id, TestCaseVersion.test_case_id == TestCase.id
 )
+
+_ApprovedVersion = aliased(TestCaseVersion)
+_APPROVED_TEXT_BY = (
+    select(_ApprovedVersion.created_by_ref)
+    .where(
+        _ApprovedVersion.project_id == TestCase.project_id,
+        _ApprovedVersion.test_case_id == TestCase.id,
+        _ApprovedVersion.version == TestCase.reviewed_version,
+    )
+    .correlate(TestCase)
+    .scalar_subquery()
+)
+"""Who saved the version that was approved last."""
+_HAS_REVIEWS = (
+    select(TestCaseReview.id)
+    .where(
+        TestCaseReview.project_id == TestCase.project_id,
+        TestCaseReview.test_case_id == TestCase.id,
+    )
+    .correlate(TestCase)
+    .exists()
+)
+"""Whether anything ever happened in a review, also a comment."""
 
 # Reads take no locks, and each statement sees what is saved at its own moment.
 # So what has to fit together in one answer is read with one statement.
@@ -84,7 +110,7 @@ def list_versions(
         .order_by(TestCaseVersion.version.desc())
     ).all()
     if not rows:  # Every case has at least one version.
-        raise NotFound(NO_CASE)
+        raise CaseNotFound(NO_CASE)
     names = actor_names(session, {row.created_by_ref for row in rows})
     return [
         VersionSummary(
@@ -101,7 +127,7 @@ def get_version(
     session: Session, principal: Principal, project_id: int, key: str, version: int
 ) -> VersionOut:
     open_project(session, principal, project_id)
-    _, stored, _, shared_names = _read(session, project_id, key, version)
+    _, stored, _, shared_names, _, _ = _read(session, project_id, key, version)
     if stored is None:
         raise NotFound("This test case has no such version.")
     return VersionOut(
@@ -146,7 +172,7 @@ def create_case(
     _add_version(session, principal, case, data.preconditions, steps)
     if data.tags:
         write_tags(session, principal, project_id, {case.id: ([], data.tags)})
-    _record(
+    record_change(
         session,
         principal,
         case,
@@ -157,7 +183,7 @@ def create_case(
         status=case.status,
         **({"tags": data.tags} if data.tags else {}),
     )
-    return _show(session, case)
+    return show_case(session, case)
 
 
 def _next_key(session: Session, project: Project) -> str:
@@ -194,7 +220,7 @@ def update_case(
     if data.tags is not None:
         lock_project(session, principal, project_id, Role.QA_ENGINEER)
     shared = hold_shared_steps(session, principal, project_id, _shared(data))
-    case = _lock_case(session, principal, project_id, key)
+    case = lock_case(session, principal, project_id, key)
     if case.is_archived:
         raise Conflict("This test case is archived. Restore it before you change it.")
     if data.revision != case.revision:
@@ -219,7 +245,7 @@ def update_case(
         given["steps"] = _fill_in(data.steps, shared, current.steps_json)
     changed = {name: value for name, value in given.items() if value != before[name]}
     if not changed:
-        return _show(session, case)
+        return show_case(session, case)
 
     # The versions hold the full text, so the log only says what kind of change it was.
     changes: dict[str, object] = {
@@ -244,8 +270,8 @@ def update_case(
         changes["version"] = {"from": current.version, "to": case.current_version}
         changes["content"] = [name for name in CONTENT_FIELDS if name in changed]
     _touch(session, principal, case)
-    _record(session, principal, case, "test_case.update", **changes)
-    return _show(session, case)
+    record_change(session, principal, case, "test_case.update", **changes)
+    return show_case(session, case)
 
 
 def archive_case(session: Session, principal: Principal, project_id: int, key: str) -> CaseOut:
@@ -260,23 +286,28 @@ def _set_archived(
     session: Session, principal: Principal, project_id: int, key: str, *, archived: bool
 ) -> CaseOut:
     """Doing it again changes nothing."""
-    case = _lock_case(session, principal, project_id, key)
+    case = lock_case(session, principal, project_id, key)
     if case.is_archived != archived:
         case.is_archived = archived
         _touch(session, principal, case)
         action = "test_case.archive" if archived else "test_case.restore"
-        _record(session, principal, case, action)
-    return _show(session, case)
+        record_change(session, principal, case, action)
+    return show_case(session, case)
 
 
 def delete_case(session: Session, principal: Principal, project_id: int, key: str) -> None:
     """For a case created by mistake. Anything with a history is archived instead."""
     lock_project(session, principal, project_id, Role.QA_LEAD)
     require_user(principal)
-    case = _lock_case(session, principal, project_id, key, Role.QA_LEAD)
+    case = lock_case(session, principal, project_id, key, Role.QA_LEAD)
     if case.current_version > 1:
         raise Conflict(
             f"{case.key_code} has earlier versions and cannot be deleted. Archive it instead."
+        )
+    # Whoever adds a review locks the case too, so none can come after this.
+    if session.scalar(select(_HAS_REVIEWS).where(TestCase.id == case.id)):
+        raise Conflict(
+            f"{case.key_code} has a review history, which is never deleted. Archive it instead."
         )
     deleted = {"last_revision": case.revision}
     session.execute(
@@ -286,7 +317,7 @@ def delete_case(session: Session, principal: Principal, project_id: int, key: st
     )
     # Nothing else tells afterwards which tags it had.
     tags = _tags(session, case)
-    _record(
+    record_change(
         session,
         principal,
         case,
@@ -310,21 +341,22 @@ def delete_case(session: Session, principal: Principal, project_id: int, key: st
 
 def _read(
     session: Session, project_id: int, key: str, version: int | None = None
-) -> tuple[TestCase, TestCaseVersion | None, list[str], dict[str, str]]:
-    """The case with its current or the given version, its tags and the names of the shared
-    steps in that version, all from the same moment."""
+) -> tuple[TestCase, TestCaseVersion | None, list[str], dict[str, str], str | None, bool]:
+    """The case with its current or the given version, its tags, the names of the shared
+    steps in that version, the author of the approved one and whether it has reviews, all
+    from the same moment."""
     wanted = TestCaseVersion.version == (TestCase.current_version if version is None else version)
     row = session.execute(
-        select(TestCase, TestCaseVersion, CASE_TAGS, SHARED_NAMES)
+        select(TestCase, TestCaseVersion, CASE_TAGS, SHARED_NAMES, _APPROVED_TEXT_BY, _HAS_REVIEWS)
         .outerjoin(TestCaseVersion, and_(OF_CASE, wanted))
         .where(TestCase.project_id == project_id, TestCase.key_code == key.upper())
     ).one_or_none()
     if row is None:
-        raise NotFound(NO_CASE)
-    return row[0], row[1], row[2], row[3] or {}
+        raise CaseNotFound(NO_CASE)
+    return row[0], row[1], row[2], row[3] or {}, row[4], row[5]
 
 
-def _lock_case(
+def lock_case(
     session: Session,
     principal: Principal,
     project_id: int,
@@ -341,7 +373,7 @@ def _lock_case(
     )
     check_again(session, principal, project_id, needed)
     if case is None:
-        raise NotFound(NO_CASE)
+        raise CaseNotFound(NO_CASE)
     return case
 
 
@@ -420,6 +452,8 @@ def search_columns(title: str, preconditions: str, steps: list[Step]) -> dict[st
 def _add_version(
     session: Session, principal: Principal, case: TestCase, preconditions: str, steps: StoredSteps
 ) -> None:
+    if case.review_status == "approved":  # That was about the version before.
+        case.review_status = "none"
     session.add(
         TestCaseVersion(
             project_id=case.project_id,
@@ -490,6 +524,10 @@ def add_versions(
             current_version=TestCase.current_version + 1,
             revision=TestCase.revision + 1,
             search_body=new.c.body,
+            # An approval was about the version before. A waiting case goes on waiting.
+            review_status=case(
+                (TestCase.review_status == "approved", "none"), else_=TestCase.review_status
+            ),
             updated_by_ref=principal.actor_ref,
             updated_at=func.now(),
         )
@@ -504,7 +542,7 @@ def _touch(session: Session, principal: Principal, case: TestCase) -> None:
     session.flush()
 
 
-def _record(
+def record_change(
     session: Session, principal: Principal, case: TestCase, action: str, **changes: object
 ) -> None:
     audit.record(
@@ -559,7 +597,7 @@ def _fields(case: TestCase, names: dict[str, str], tags: list[str]) -> dict[str,
     }
 
 
-def _show(session: Session, case: TestCase) -> CaseOut:
+def show_case(session: Session, case: TestCase) -> CaseOut:
     """For a case that this transaction created or locked, so nobody changes it meanwhile."""
     return _full(session, *_read(session, case.project_id, case.key_code))
 
@@ -570,10 +608,29 @@ def _full(
     current: TestCaseVersion | None,
     tags: list[str],
     shared_names: Mapping[str, str],
+    approved_text_by: str | None,
+    has_reviews: bool,
 ) -> CaseOut:
     if current is None:
         raise RuntimeError(f"Test case {case.id} has no version {case.current_version}")
+    approver = None if case.approved_by_user_id is None else f"user:{case.approved_by_user_id}"
+    refs = {ref for ref in (approver, case.submitted_by_ref) if ref is not None}
+    names = actor_names(session, authors(case) | refs)
+    review = CaseReview(
+        status=case.review_status,
+        approved_version=case.reviewed_version,
+        approved_by=approver and names[approver],
+        approved_at=case.approved_at,
+        approved_by_author=approver is not None and approver == approved_text_by,
+        submitted_by=case.submitted_by_ref and names[case.submitted_by_ref],
+        submitted_at=case.submitted_at,
+        has_history=has_reviews,
+    )
     return CaseOut.model_validate(
-        _fields(case, actor_names(session, authors(case)), tags)
-        | {"preconditions": current.preconditions, "steps": _steps(current, shared_names)}
+        _fields(case, names, tags)
+        | {
+            "preconditions": current.preconditions,
+            "steps": _steps(current, shared_names),
+            "review": review,
+        }
     )
