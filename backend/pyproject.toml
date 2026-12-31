@@ -23,6 +23,7 @@ dev = [
     "httpx2>=2.18.4",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
 ]
 
@@ -46,4 +47,6 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Side by side, each process with its own database. One after the other: `pytest -n 0`.
+addopts = "-n auto --maxprocesses 6"
 filterwarnings = ["error"]

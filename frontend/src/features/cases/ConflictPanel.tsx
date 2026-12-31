@@ -60,15 +60,19 @@ export function ConflictPanel(props: Props) {
         <ul>
           {replaced.map((name) => (
             <li key={name}>
-              The {name} was set to <strong>{detailLabel(theirs, name)}</strong>, and yours is{" "}
-              <strong>{detailLabel(mine, name)}</strong>. Yours replaces it, and the version history
+              {name === "tags" ? "The tags were" : `The ${name} was`} set to{" "}
+              <strong>{detailLabel(theirs, name)}</strong>, and{" "}
+              {name === "tags" ? "yours are" : "yours is"} <strong>{detailLabel(mine, name)}</strong>.{" "}
+              {name === "tags" ? "Yours replace them" : "Yours replaces it"}, and the version history
               does not show that.
             </li>
           ))}
           {followed.map((name) => (
             <li key={name}>
-              The {name} was set to <strong>{detailLabel(theirs, name)}</strong>. You had not
-              changed it, so it stays that way unless you change it now.
+              {name === "tags" ? "The tags were" : `The ${name} was`} set to{" "}
+              <strong>{detailLabel(theirs, name)}</strong>. You had not changed{" "}
+              {name === "tags" ? "them, so they stay" : "it, so it stays"} that way unless you change{" "}
+              {name === "tags" ? "them" : "it"} now.
             </li>
           ))}
         </ul>

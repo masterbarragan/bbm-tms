@@ -8,7 +8,7 @@ import {
   useParams,
 } from "react-router";
 import { ProjectSwitcher } from "./ProjectSwitcher";
-import { globalNav, projectNav } from "./registry";
+import { globalNav, projectBar, projectNav } from "./registry";
 import { NotFound } from "../components/NotFound";
 import { LoadError, Loading } from "../components/states";
 import { leavePage } from "../lib/leaveGuard";
@@ -56,7 +56,7 @@ function Notice({ projectSlug }: { projectSlug: string | undefined }) {
  */
 function useFreshPages() {
   const location = useLocation();
-  const isNew = useNavigationType() !== "POP";
+  const type = useNavigationType();
   const last = useRef(location);
   // Before painting, or it flickers: a page with its data in the cache is as
   // long as the one before at once, and would keep the scroll position.
@@ -66,8 +66,10 @@ function useFreshPages() {
     // A link within the page, such as "Skip to content".
     if (location.pathname === pathname && location.hash !== hash) return;
     clearPageNotice();
-    if (isNew) window.scrollTo(0, 0);
-  }, [location, isNew]);
+    // Filters that replace the address leave the reader where they are.
+    const isSamePage = type === "REPLACE" && location.pathname === pathname;
+    if (type !== "POP" && !isSamePage) window.scrollTo(0, 0);
+  }, [location, type]);
 }
 
 /** The frame around every signed-in page. */
@@ -91,6 +93,7 @@ function Frame({ user }: { user: User }) {
           BBM TMS
         </NavLink>
         <ProjectSwitcher projects={projects ?? []} current={project} />
+        {project && projectBar.map((Item, index) => <Item key={index} project={project} />)}
         <div className="account">
           <span>{user.name}</span>
           <button

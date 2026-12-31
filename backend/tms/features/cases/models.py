@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Computed,
     ForeignKey,
     ForeignKeyConstraint,
     Identity,
@@ -11,10 +12,18 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tms.core.db import Base, CreatedAt
+
+# A is the key and the title, B is the rest. A match in A counts more.
+SEARCH_VECTOR = (
+    "setweight(to_tsvector('simple'::regconfig, "
+    "(translate(lower(key_code), '-'::text, ' '::text) || ' '::text) || search_title), "
+    "'A'::\"char\") || "
+    "setweight(to_tsvector('simple'::regconfig, search_body), 'B'::\"char\")"
+)
 
 
 class TestCase(CreatedAt, Base):
@@ -28,6 +37,29 @@ class TestCase(CreatedAt, Base):
         CheckConstraint("status IN ('draft', 'active')", name="status"),
         # Serves the list. PostgreSQL reads it backwards for newest first.
         Index("ix_test_cases_project_id_is_archived_id", "project_id", "is_archived", "id"),
+        # Without fastupdate, new entries go straight into the index. Otherwise they
+        # wait in a list that every search reads, until a vacuum that comes late on
+        # a database that sleeps.
+        Index(
+            "ix_test_cases_search_vector",
+            "search_vector",
+            postgresql_using="gin",
+            postgresql_with={"fastupdate": "off"},
+        ),
+        Index(
+            "ix_test_cases_search_title",
+            "search_title",
+            postgresql_using="gin",
+            postgresql_ops={"search_title": "gin_trgm_ops"},
+            postgresql_with={"fastupdate": "off"},
+        ),
+        Index(
+            "ix_test_cases_key_code",
+            "key_code",
+            postgresql_using="gin",
+            postgresql_ops={"key_code": "gin_trgm_ops"},
+            postgresql_with={"fastupdate": "off"},
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -45,6 +77,13 @@ class TestCase(CreatedAt, Base):
     created_by_ref: Mapped[str]
     updated_by_ref: Mapped[str]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Only for searching, and never loaded with a case: they can be long.
+    # `search_columns` in the service fills the first two.
+    search_title: Mapped[str] = mapped_column(deferred=True)
+    search_body: Mapped[str] = mapped_column(deferred=True)
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR, Computed(SEARCH_VECTOR, persisted=True), deferred=True
+    )
 
 
 class TestCaseVersion(CreatedAt, Base):

@@ -1,23 +1,27 @@
 """Fill a local database with sample data, or clear it. Used by the command line only."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from ipaddress import ip_address
 
-from sqlalchemy import func, select, text
+from sqlalchemy import Text, cast, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from tms.access import Principal, Role, UserPrincipal
+from tms.core.audit import AuditLog
 from tms.core.db import Base
 from tms.core.errors import Conflict, Forbidden
 from tms.features.accounts import service as accounts
 from tms.features.accounts.models import User
 from tms.features.accounts.schemas import UserCreate
 from tms.features.cases import service as cases
-from tms.features.cases.models import TestCase
+from tms.features.cases.models import TestCase, TestCaseVersion
 from tms.features.projects import service as projects
 from tms.features.projects.models import Project, ProjectMember
-from tms.sample_cases import CASES
+from tms.features.tags import service as tags
+from tms.features.tags.schemas import BulkTags
+from tms.sample_cases import CASES, SampleCase
 
 USERS = {
     "ana@example.com": "Ana Admin",
@@ -158,15 +162,32 @@ def seed(session: Session, superadmin: UserCreate) -> list[str]:
 
     for sample in PROJECTS:
         if count := _seed_cases(session, sample.slug):
-            added.append(f"{count} test cases in {sample.name}")
+            cases_text = "1 test case" if count == 1 else f"{count} test cases"
+            added.append(f"{cases_text} in {sample.name}")
+        if count := _seed_tags(session, sample.slug):
+            added.append(f"tags on {count} test cases in {sample.name}")
     return added
 
 
 def _seed_cases(session: Session, slug: str) -> int:
-    """Fill a sample project that has no cases, also one from before there were any."""
-    project_id = session.scalars(select(Project.id).where(Project.slug == slug)).one()
+    """Add the sample cases that a sample project never had, also one from an earlier version.
+
+    One that was deleted stays away, unless no case is left at all.
+    """
+    project_id = _project_id(session, slug)
+    samples = CASES[slug]
     if session.scalar(select(TestCase.id).where(TestCase.project_id == project_id).limit(1)):
-        return 0
+        title = AuditLog.changes_json["title"].astext
+        had = set(
+            session.scalars(
+                select(title).where(
+                    AuditLog.project_id == project_id, AuditLog.action == "test_case.create"
+                )
+            )
+        )
+        if not had & {sample.data.title for sample in samples}:
+            return 0  # Someone's own project that happens to have this name.
+        samples = [sample for sample in samples if sample.data.title not in had]
     people = _people_who_write(session, project_id)
     if not people:
         return 0
@@ -175,14 +196,61 @@ def _seed_cases(session: Session, slug: str) -> int:
         # The members may have changed since the project was made.
         return people.get(email) or next(iter(people.values()))
 
-    for sample in CASES[slug]:
+    for sample in samples:
         author = person(sample.author)
         case = cases.create_case(session, author, project_id, sample.data)
         for email, edit in sample.edits:
             cases.update_case(session, person(email), project_id, case.key, edit)
         if sample.archived:
             cases.archive_case(session, author, project_id, case.key)
-    return len(CASES[slug])
+    return len(samples)
+
+
+def _seed_tags(session: Session, slug: str) -> int:
+    """Tag the sample cases from before there were tags.
+
+    Cases that ever had a tag are left alone, so what a user removed stays away.
+    """
+    project_id = _project_id(session, slug)
+    rows = session.execute(
+        select(TestCase.key_code, TestCaseVersion.title)
+        .join(TestCaseVersion, TestCaseVersion.test_case_id == TestCase.id)
+        .where(
+            TestCase.project_id == project_id,
+            TestCase.is_archived.is_(False),
+            TestCaseVersion.version == 1,
+            ~select(AuditLog.id)
+            .where(
+                AuditLog.project_id == project_id,
+                AuditLog.entity_type == "test_case",
+                AuditLog.entity_id == cast(TestCase.id, Text),
+                AuditLog.changes_json.has_key("tags"),
+            )
+            .exists(),
+        )
+        .order_by(TestCase.id)
+    )
+    untagged = {title: key for key, title in rows}
+    people = _people_who_write(session, project_id)
+    done = 0
+    for key, sample in _with_keys(CASES[slug]):
+        if people and sample.data.tags and untagged.get(sample.data.title) == key:
+            author = people.get(sample.author) or next(iter(people.values()))
+            change = BulkTags(keys=[key], add=sample.data.tags)
+            done += tags.change_many(session, author, project_id, change).changed
+    return done
+
+
+def _with_keys(samples: list[SampleCase]) -> Iterator[tuple[str, SampleCase]]:
+    """The key each sample case got in an empty project."""
+    number = 0
+    for sample in samples:
+        number += sample.data.key is None
+        yield sample.data.key or f"TC-{number}", sample
+
+
+def _project_id(session: Session, slug: str) -> int:
+    return session.scalars(select(Project.id).where(Project.slug == slug)).one()
 
 
 def _people_who_write(session: Session, project_id: int) -> dict[str, Principal]:

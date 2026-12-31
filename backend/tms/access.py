@@ -1,6 +1,7 @@
 """Who is calling, and what they may do in a project.
 
-Every service that touches project data starts with `open_project`.
+Every service that touches project data starts with `open_project`, or with
+`lock_project` if it changes what the project consists of.
 """
 
 import hashlib
@@ -8,7 +9,7 @@ import secrets
 from dataclasses import dataclass
 from enum import StrEnum
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session
 
 from tms.core.errors import Forbidden, NotFound, Unauthorized
@@ -103,6 +104,45 @@ def open_project(
     return ProjectAccess(project, role)
 
 
+def lock_project(
+    session: Session, principal: Principal, project_id: int, needed: Role
+) -> ProjectAccess:
+    """Open the project for a change to what it consists of. Such changes take turns.
+
+    Call it instead of `open_project` to create or delete a test case, to change
+    the tags of the project or of a case, and to change members. The order of locks
+    is the same everywhere, so that no two requests ever wait for each other:
+
+    1. the project, with this function, before anything else
+    2. test cases, in the order of their ids if there are several
+
+    Never ask for the project lock while holding a case. Tags have no lock of
+    their own: whoever may change them holds the project. A change of a case that
+    leaves its tags alone, such as archiving, only locks the case, and then calls
+    `check_again`.
+    """
+    # Before the lock too, so that nobody without the role makes others wait.
+    open_project(session, principal, project_id, needed)
+    session.scalars(
+        select(Project)
+        .where(Project.id == project_id)
+        # Writing a row that belongs to the project, such as an audit row, goes on.
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one()
+    return check_again(session, principal, project_id, needed)
+
+
+def check_again(
+    session: Session, principal: Principal, project_id: int, needed: Role
+) -> ProjectAccess:
+    """Call this after waiting for a lock: the caller may have lost the right meanwhile."""
+    if isinstance(principal, TokenPrincipal):
+        # The role of a token never changes, but the token can be revoked.
+        _active_token(session, ProjectApiToken.id == principal.token_id)
+    return open_project(session, principal, project_id, needed)
+
+
 def new_api_token() -> str:
     return API_TOKEN_PREFIX + secrets.token_urlsafe(32)
 
@@ -112,15 +152,15 @@ def hash_api_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def authenticate_token(session: Session, token: str) -> TokenPrincipal:
-    row = session.scalar(
-        select(ProjectApiToken).where(
-            ProjectApiToken.token_hash == hash_api_token(token),
-            ProjectApiToken.revoked_at.is_(None),
-        )
-    )
+def _active_token(session: Session, which: ColumnElement[bool]) -> ProjectApiToken:
+    row = session.scalar(select(ProjectApiToken).where(which, ProjectApiToken.revoked_at.is_(None)))
     if row is None:
         raise Unauthorized("The API token is not valid or was revoked.")
+    return row
+
+
+def authenticate_token(session: Session, token: str) -> TokenPrincipal:
+    row = _active_token(session, ProjectApiToken.token_hash == hash_api_token(token))
     return TokenPrincipal(
         token_id=row.id,
         project_id=row.project_id,

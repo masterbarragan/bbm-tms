@@ -8,7 +8,7 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 |---|---|---|---|
 | S01 | Sign in and projects | none | done |
 | S02 | Test cases and versions | S01 | done |
-| S03 | Tags and search | S02 | ready |
+| S03 | Tags and search | S02 | done |
 | S04 | Shared steps | S02 | ready |
 | S05 | Case reviews | S02 | ready |
 | S06 | Import and export | S03 | spec |
@@ -57,6 +57,8 @@ A QA engineer writes, edits, archives and looks back through test cases with ord
   - Deleting a case with history returns `409`. MCP has no delete tool.
 
 ## S03 Tags and search
+
+Accepted: 2026-12-30
 
 A user finds any case in seconds by words, a mistyped title, a key or tags.
 

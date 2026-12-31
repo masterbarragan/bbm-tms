@@ -9,6 +9,7 @@ from tms.access import (
     Role,
     TokenPrincipal,
     hash_api_token,
+    lock_project,
     new_api_token,
     open_project,
     require_superadmin,
@@ -139,10 +140,7 @@ def _lock_member(
     The lock makes role changes in one project take turns. Without it, two
     admins removing each other at the same moment would leave no admin.
     """
-    open_project(session, principal, project_id, Role.ADMIN)
-    session.execute(select(Project.id).where(Project.id == project_id).with_for_update())
-    # Checked again: the caller may have lost the role while waiting.
-    open_project(session, principal, project_id, Role.ADMIN)
+    lock_project(session, principal, project_id, Role.ADMIN)
     row = session.execute(
         select(User, ProjectMember)
         .join(ProjectMember, ProjectMember.user_id == User.id)

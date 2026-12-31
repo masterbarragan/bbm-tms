@@ -14,7 +14,7 @@ const API = {
   "GET /api/v1/projects/1/members": { body: MEMBERS_WEB },
   "GET /api/v1/projects/2/members": { body: MEMBERS_APP },
   "GET /api/v1/projects/1/tokens": { body: [] },
-  "GET /api/v1/projects/2/test-cases?archived=false&limit=50": {
+  "GET /api/v1/projects/2/test-cases/search?archived=false&limit=50": {
     body: { items: [], total: 0, next_cursor: null },
   },
 };

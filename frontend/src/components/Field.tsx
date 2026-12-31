@@ -8,17 +8,19 @@ interface Common {
   hint?: string;
   /** The form's last error. The field shows the part that is about it. */
   error?: unknown;
+  /** Something this field found wrong itself. */
+  problem?: string;
 }
 
 /** Splits our own props from the ones that belong on the control. */
-function useField<P extends Common>({ label, hint, error, ...rest }: P) {
+function useField<P extends Common>({ label, hint, error, problem: ownProblem, ...rest }: P) {
   const id = useId();
   const { problems, edited } = use(FormContext);
   const serverProblem =
     error instanceof ApiError && !edited.includes(rest.name)
       ? error.details.find((detail) => detail.field === rest.name)?.message
       : undefined;
-  const problem = problems[rest.name] ?? serverProblem;
+  const problem = ownProblem ?? problems[rest.name] ?? serverProblem;
   const describedBy =
     [hint && `${id}-hint`, problem && `${id}-error`].filter(Boolean).join(" ") || undefined;
   return {

@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -10,6 +10,8 @@ from pydantic import (
     StringConstraints,
     field_validator,
 )
+
+from tms.features.tags.schemas import TagNames
 
 KEY_FORMAT = (
     "Use letters, numbers and hyphens. Start with a letter, include a hyphen and end with a "
@@ -51,8 +53,12 @@ Title = Annotated[
 Preconditions = Annotated[str, StringConstraints(max_length=5000), AfterValidator(_plain_text)]
 StepText = Annotated[str, StringConstraints(max_length=2000), AfterValidator(_plain_text)]
 Priority = Literal["low", "medium", "high", "critical"]
+PRIORITIES: tuple[Priority, ...] = get_args(Priority)
+"""From the lowest to the highest."""
 Kind = Literal["manual", "automated"]
 Status = Literal["draft", "active"]
+Sort = Literal["relevance", "newest", "updated", "title", "priority"]
+TagMatch = Literal["all", "any"]
 
 
 class Step(BaseModel):
@@ -83,6 +89,8 @@ class CaseCreate(BaseModel):
     priority: Priority = "medium"
     kind: Kind = "manual"
     status: Status = "draft"
+    tags: TagNames = []
+    """A name the project does not have yet becomes a new tag."""
 
 
 class CaseUpdate(BaseModel):
@@ -98,6 +106,8 @@ class CaseUpdate(BaseModel):
     priority: Priority | None = None
     kind: Kind | None = None
     status: Status | None = None
+    tags: TagNames | None = None
+    """Replaces the whole list."""
 
     @field_validator("*", mode="before")
     @classmethod
@@ -120,6 +130,7 @@ class CaseSummary(BaseModel):
     """Counts changes to the title, preconditions and steps."""
     revision: int
     """Counts every change. Send it with an update."""
+    tags: list[str]
     created_by: str
     created_at: datetime
     updated_by: str
@@ -129,6 +140,46 @@ class CaseSummary(BaseModel):
 class CaseOut(CaseSummary):
     preconditions: str
     steps: list[Step]
+
+
+SearchText = Annotated[
+    str,
+    StringConstraints(max_length=200),
+    AfterValidator(_plain_text),
+    Field(
+        description="A key or words. All words must match, and the last one may be unfinished. "
+        "Similar titles come last."
+    ),
+]
+SearchTags = Annotated[list[str], Field(description="Names of tags")]
+SearchMatch = Annotated[
+    TagMatch, Field(description="Whether a case needs all of the tags or any of them")
+]
+SearchSort = Annotated[
+    Sort | None,
+    Field(description="Left out, it is relevance with `q` and newest without"),
+]
+SearchCursor = Annotated[
+    str | None,
+    Field(description="`next_cursor` of the page before, with the same filters and sort"),
+]
+
+
+class CaseSearch(BaseModel):
+    """Several values of one field mean any of them. Different fields narrow each other."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    q: SearchText = ""
+    tags: SearchTags = []
+    tag_match: SearchMatch = "all"
+    priority: list[Priority] = []
+    kind: list[Kind] = []
+    status: list[Status] = []
+    archived: bool = False
+    sort: SearchSort = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 50
+    cursor: SearchCursor = None
 
 
 class CasePage(BaseModel):

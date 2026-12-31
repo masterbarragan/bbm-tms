@@ -3,16 +3,28 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { clearSession } from "../lib/session";
 
-// jsdom has <dialog> but not its methods.
+// jsdom has <dialog> but not what browsers do with it: the focus goes back to where
+// it was before, and Escape asks the topmost dialog to close.
+const openers = new WeakMap<HTMLDialogElement, Element | null>();
 HTMLDialogElement.prototype.showModal = function () {
+  openers.set(this, document.activeElement);
   this.open = true;
 };
 HTMLDialogElement.prototype.close = function () {
+  if (!this.open) return;
   this.open = false;
+  const opener = openers.get(this);
+  if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
 };
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  const dialog = [...document.querySelectorAll("dialog")].filter((item) => item.open).at(-1);
+  if (dialog?.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+});
 
 // jsdom does not lay out pages, so it cannot scroll them.
 window.scrollTo = () => undefined;
+Element.prototype.scrollIntoView = () => undefined;
 
 afterEach(() => {
   cleanup();

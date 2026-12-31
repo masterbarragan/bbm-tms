@@ -1,6 +1,7 @@
 """AC14: an agent works with test cases through a real MCP client."""
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
@@ -8,6 +9,7 @@ import httpx2
 import pytest
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 from sqlalchemy import text
 
 from tests.conftest import World, after_statement, serving
@@ -49,12 +51,13 @@ def as_agent(url: str, token: str, script: Callable[[Client, Call], Awaitable[No
     asyncio.run(run())
 
 
-def test_the_server_offers_four_tools_and_none_deletes(world: World, mcp_url: str) -> None:
+def test_the_server_offers_five_tools_and_none_deletes(world: World, mcp_url: str) -> None:
     project = world.project("web", boss=Role.ADMIN)
 
     async def script(client: Client, _: Call) -> None:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         assert set(tools) == {
+            "search_test_cases",
             "get_test_case",
             "create_test_case",
             "update_test_case",
@@ -219,3 +222,96 @@ def test_after_a_conflict_an_agent_sends_only_its_own_change(world: World, mcp_u
         assert (saved["priority"], saved["preconditions"]) == ("critical", "Ready")
 
     as_agent(mcp_url, make_token(world, project, "claude", role="qa_engineer")[1], script)
+
+
+def test_an_agent_finds_the_same_cases_in_the_same_order(world: World, mcp_url: str) -> None:
+    """AC17 of S03."""
+    project = world.project("web", boss=Role.ADMIN)
+    other = world.project("other", boss=Role.ADMIN)
+    boss = world.login("boss")
+    url = f"/api/v1/projects/{project}/test-cases"
+    for number, title in enumerate(["Sing in", "Pay by card", "Card list", "Contraseña", "Card"]):
+        body: dict[str, Any] = {
+            "title": title,
+            "tags": ["Smoke"] if number % 2 else ["smoke", "slow"],
+        }
+        body |= {"priority": ("low", "high")[number % 2], "steps": [{"action": "Use a card"}]}
+        assert world.client.post(url, json=body, headers=boss).status_code == 201
+    world.client.post(
+        f"/api/v1/projects/{other}/test-cases",
+        json={"title": "Card", "key": "OTHER-1", "tags": ["secret"]},
+        headers=boss,
+    )
+
+    async def script(client: Client, call: Call) -> None:
+        searches: list[dict[str, Any]] = [
+            {},
+            {"q": "card"},
+            {"q": "tc-1"},
+            {"q": "contrasena"},
+            {"q": "card", "sort": "title", "limit": 2},
+            {"tags": ["smoke", "slow"]},
+            {"tags": ["slow", "nope"], "tag_match": "any", "sort": "priority"},
+            {"priority": ["high"], "status": ["draft"], "kind": ["manual", "automated"]},
+            {"archived": True},
+        ]
+        for arguments in searches:
+            answer = await call("search_test_cases", **arguments)
+            same = world.client.get(f"{url}/search", params=arguments, headers=boss)
+            assert answer == same.json(), arguments
+            assert all("steps" not in item for item in answer["items"])
+        assert len((await call("search_test_cases", q="card"))["items"]) == 5
+
+        first = await call("search_test_cases", q="card", limit=2)
+        rest = await call("search_test_cases", q="card", limit=50, cursor=first["next_cursor"])
+        assert len({item["key"] for item in first["items"] + rest["items"]}) == 5
+        for wrong in (
+            {"q": "pay", "cursor": first["next_cursor"]},
+            {"cursor": "x"},
+            {"sort": "relevance"},
+            {"limit": 51},
+            {"priority": ["urgent"]},
+            {"q": "a\x00b"},
+        ):
+            refused = await call("search_test_cases", **wrong)
+            assert isinstance(refused, str), wrong
+            assert "OTHER" not in refused
+        cursor_error = await call("search_test_cases", cursor="x")
+        assert "validation_error: This cursor does not belong to this search." in cursor_error
+
+        templates = await client.list_resource_templates()
+        assert [t.uri_template for t in templates.resource_templates] == [
+            "tms://{project_slug}/tags"
+        ]
+        content = (await client.read_resource("tms://web/tags")).contents[0]
+        assert content.mime_type == "application/json"
+        listed = json.loads(content.text)  # type: ignore[union-attr]
+        assert listed == world.client.get(f"/api/v1/projects/{project}/tags", headers=boss).json()
+        assert [(tag["name"], tag["case_count"]) for tag in listed] == [("slow", 3), ("smoke", 5)]
+        for slug in ("other", "nothing"):
+            with pytest.raises(MCPError, match="not_found: Project not found"):
+                await client.read_resource(f"tms://{slug}/tags")
+
+    as_agent(mcp_url, make_token(world, project, "reader")[1], script)
+
+
+def test_an_agent_writes_tags(world: World, mcp_url: str) -> None:
+    project = world.project("web", boss=Role.ADMIN)
+
+    async def script(_: Client, call: Call) -> None:
+        made = await call("create_test_case", title="Pay", tags=["Smoke  Test", "b"])
+        assert made["tags"] == ["b", "smoke test"]
+        kept = await call("update_test_case", key="TC-1", revision=1, priority="high")
+        assert kept["tags"] == ["b", "smoke test"]
+        changed = await call("update_test_case", key="TC-1", revision=2, tags=["c"])
+        assert (changed["tags"], changed["version"], changed["revision"]) == (["c"], 1, 3)
+        assert (await call("update_test_case", key="TC-1", revision=3, tags=["C"])) == changed
+        cleared = await call("update_test_case", key="TC-1", revision=3, tags=[])
+        assert cleared["tags"] == []
+        assert "comma" in await call("update_test_case", key="TC-1", revision=4, tags=["a,b"])
+        too_many = [f"t{number}" for number in range(21)]
+        assert "at most 20 tags" in await call("create_test_case", title="P", tags=too_many)
+
+    as_agent(mcp_url, make_token(world, project, "claude", role="qa_engineer")[1], script)
+    refs = {row.actor_ref for row in world.audit() if row.entity_type in ("tag", "test_case")}
+    assert refs == {"agent:claude"}

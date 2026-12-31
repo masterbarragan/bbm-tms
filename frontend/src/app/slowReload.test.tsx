@@ -111,7 +111,7 @@ test("a new user and a new project show at once", async () => {
     "GET /api/v1/users": once([ROOT]),
     "POST /api/v1/users": { status: 201, body: { ...ROOT, id: 10, name: "Bob", email: "bob@example.com" } },
     "POST /api/v1/projects": { status: 201, body: { id: 2, name: "App", slug: "app", role: "admin" } },
-    "GET /api/v1/projects/2/test-cases?archived=false&limit=50": {
+    "GET /api/v1/projects/2/test-cases/search?archived=false&limit=50": {
       body: { items: [], total: 0, next_cursor: null },
     },
   });
