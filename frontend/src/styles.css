@@ -536,8 +536,9 @@ dialog {
 }
 
 /* These stay off until the steps change. Nothing is in progress. */
-.step .button[aria-disabled="true"],
-#add-step[aria-disabled="true"] {
+.steps .button[aria-disabled="true"],
+#add-step[aria-disabled="true"],
+#add-shared-step[aria-disabled="true"] {
   cursor: default;
 }
 
@@ -591,7 +592,8 @@ dialog {
   min-width: 0;
 }
 
-.step h3 {
+.step :is(h3, h4),
+.shared-group h3 {
   margin: 0 0 0.5rem;
   font-size: 1rem;
 }
@@ -603,16 +605,84 @@ dialog {
   margin: 0;
 }
 
-fieldset.step {
+fieldset.step,
+fieldset.shared-group {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
   margin: 0;
 }
 
-.step legend {
+.steps legend {
   padding: 0 0.375rem;
   font-weight: 600;
+}
+
+/* Steps of the library inside a case. The line and the name mark them, not only the colour. */
+.shared-group {
+  border-left: 0.25rem solid var(--brand);
+}
+
+/* The name can be one long word, in the heading and in the link. */
+.shared-group :is(h3, legend, .hint) {
+  overflow-wrap: anywhere;
+}
+
+.shared-group .step + .step {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.shared-group .step :is(h3, h4) {
+  margin-bottom: 0.25rem;
+  font-size: 0.9375rem;
+}
+
+.where-used-hint {
+  margin-top: 0.75rem;
+}
+
+.insert-shared {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.insert-shared input {
+  width: 100%;
+}
+
+.insert-shared h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.insert-shared ul {
+  padding: 0;
+  list-style: none;
+}
+
+.insert-shared li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.insert-shared li > div {
+  min-width: 0;
+}
+
+.insert-shared li > .button {
+  flex: none;
+}
+
+.insert-shared .actions,
+.insert-shared .load-more {
+  flex-wrap: wrap;
+  margin-top: 0;
 }
 
 .case-form {
@@ -966,13 +1036,22 @@ dialog form {
     display: flex;
     gap: 0.5rem;
     padding: 0.5rem 0.75rem;
-    overflow-x: auto;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
 
+  /* More rows, or the last pages would be out of sight. */
+  .sidebar,
+  .sidebar ul {
+    flex-wrap: wrap;
+  }
+
   .sidebar ul {
     display: flex;
+  }
+
+  .sidebar a {
+    white-space: nowrap;
   }
 
   .sidebar ul + ul {

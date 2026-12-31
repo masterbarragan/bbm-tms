@@ -1,3 +1,4 @@
+import { SEARCH_LIMIT } from "../../lib/formats";
 import type { Project } from "../../lib/projects";
 import { withTyped } from "../tags/api";
 import { KIND_LABELS, PRIORITY_LABELS, STATUS_LABELS, casesUrl } from "./api";
@@ -26,14 +27,11 @@ export interface Filters extends Record<Choice, string[]> {
   archived: boolean;
 }
 
-/** The server takes no more. */
-export const TEXT_LIMIT = 200;
-
 /** What the address says. Anything it cannot mean is left out, so an old link still works. */
 export function readFilters(address: URLSearchParams): Filters {
   const choice = (name: Choice) =>
     Object.keys(CHOICES[name]).filter((value) => address.getAll(name).includes(value));
-  const q = (address.get("q") ?? "").trim().slice(0, TEXT_LIMIT);
+  const q = (address.get("q") ?? "").trim().slice(0, SEARCH_LIMIT);
   const sort = address.get("sort") ?? "";
   const isUsual = !Object.hasOwn(SORT_LABELS, sort) || (sort === "newest" && !q);
   return {

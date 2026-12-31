@@ -1,20 +1,19 @@
 """Finding test cases: the plain list, and the search with words, filters and sorting."""
 
-import base64
 import hashlib
 import json
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Double, and_, case, cast, false, func, or_, select, true
+from sqlalchemy import ColumnElement, Double, case, cast, false, func, or_, select, true
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from tms.access import Principal, open_project
 from tms.actors import actor_names
 from tms.core.errors import Invalid
+from tms.core.paging import SortKey, comes_after, read_cursor, read_text, write_cursor
 from tms.core.words import plain_words
 from tms.features.cases.models import TestCase
 from tms.features.cases.schemas import PRIORITIES, CasePage, CaseSearch, Sort
@@ -29,19 +28,6 @@ SIMILAR_ENOUGH = 0.5
 "chekout" fits "Go through the checkout" with 0.55, and "pay" fits "play" with
 0.29. With less than 0.5, one right word out of two would often be enough.
 """
-
-
-@dataclass(frozen=True)
-class SortKey:
-    column: ColumnElement[Any] | InstrumentedAttribute[Any]
-    descending: bool
-    read: Callable[[Any], Any]
-    """Turns the value from a cursor back into one to compare with."""
-
-
-def _text(value: str) -> str:
-    # Refuses half of a character, which JSON can hold and the database cannot.
-    return value.encode().decode()
 
 
 NEWEST = SortKey(TestCase.id, True, int)
@@ -94,9 +80,9 @@ def search_cases(
         )
     keys = relevance if sort == "relevance" else _SORTS[sort]
     fingerprint = _fingerprint(project_id, search, text, sort)
-    after = _read_cursor(search.cursor, fingerprint, keys) if search.cursor is not None else None
+    after = read_cursor(search.cursor, fingerprint, keys) if search.cursor is not None else None
     page, last = _read_page(session, conditions, keys, after, search.limit)
-    cursor = _write_cursor(fingerprint, last) if last else None
+    cursor = write_cursor(fingerprint, last) if last else None
     return page.model_copy(update={"next_cursor": cursor})
 
 
@@ -104,7 +90,7 @@ _SORTS: dict[Sort, list[SortKey]] = {
     "newest": [NEWEST],
     "updated": [SortKey(TestCase.updated_at, True, datetime.fromisoformat), NEWEST],
     # "C" sorts the same on every server. The text has no capitals or accents.
-    "title": [SortKey(TestCase.search_title.collate("C"), False, _text), NEWEST],
+    "title": [SortKey(TestCase.search_title.collate("C"), False, read_text), NEWEST],
     "priority": [
         SortKey(
             case({name: rank for rank, name in enumerate(PRIORITIES)}, value=TestCase.priority),
@@ -196,7 +182,7 @@ def _read_page(
     ]
     on_page = select(matches).order_by(*order).limit(limit + 1)
     if after is not None:
-        on_page = on_page.where(_comes_after(keys, values, after))
+        on_page = on_page.where(comes_after(keys, values, after))
     page = on_page.subquery("page")
     total = select(func.count().label("total")).select_from(matches).subquery("total")
     rows = session.execute(
@@ -220,17 +206,6 @@ def _read_page(
     return CasePage(items=items, total=rows[0][0], next_cursor=None), last
 
 
-def _comes_after(
-    keys: Sequence[SortKey], columns: Sequence[ColumnElement[Any]], after: Sequence[Any]
-) -> ColumnElement[bool]:
-    """Later in the order: further in the first value, or the same there and further in the next."""
-    result: ColumnElement[bool] = false()
-    for key, column, value in reversed(list(zip(keys, columns, after, strict=True))):
-        further = column < value if key.descending else column > value
-        result = or_(further, and_(column == value, result))
-    return result
-
-
 def _fingerprint(project_id: int, search: CaseSearch, text: str, sort: Sort) -> str:
     """Ties a cursor to its filters. The order in which they are given makes no difference."""
     parts = [
@@ -243,29 +218,3 @@ def _fingerprint(project_id: int, search: CaseSearch, text: str, sort: Sort) -> 
         sort,
     ]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
-
-
-def _write_cursor(fingerprint: str, values: list[Any]) -> str:
-    plain = [value.isoformat() if isinstance(value, datetime) else value for value in values]
-    text = json.dumps([fingerprint, *plain], ensure_ascii=False)
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
-
-
-def _read_cursor(cursor: str, fingerprint: str, keys: Sequence[SortKey]) -> list[Any]:
-    try:
-        stored = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
-        if stored[0] != fingerprint:
-            raise ValueError("Made for another search")
-        values = [key.read(value) for key, value in zip(keys, stored[1:], strict=True)]
-    except (
-        ValueError,
-        TypeError,
-        AttributeError,
-        LookupError,
-        ArithmeticError,
-        RecursionError,
-    ) as exc:
-        raise Invalid(
-            "This cursor does not belong to this search. Start again without it.", field="cursor"
-        ) from exc
-    return values

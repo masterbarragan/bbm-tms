@@ -1,8 +1,20 @@
+import json
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import BigInteger, ForeignKey, Identity, insert
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    Identity,
+    Text,
+    cast,
+    column,
+    func,
+    insert,
+    literal,
+    select,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from tms.core.db import Base, CreatedAt
@@ -56,17 +68,20 @@ def record_many(
     changes: Mapping[int, dict[str, Any]],
 ) -> None:
     """One audit row for each thing that changed, by its id, in a single statement."""
+    texts = [json.dumps(change, ensure_ascii=False) for change in changes.values()]
+    rows = (
+        func.unnest(cast([str(key) for key in changes], ARRAY(Text)), cast(texts, ARRAY(Text)))
+        .table_valued(column("entity_id", Text), column("changes", Text), with_ordinality="place")
+        .render_derived(name="changed")
+    )
+    same = (project_id, actor_ref, action, entity_type)
     session.execute(
-        insert(AuditLog),
-        [
-            {
-                "project_id": project_id,
-                "actor_ref": actor_ref,
-                "action": action,
-                "entity_type": entity_type,
-                "entity_id": str(entity_id),
-                "changes_json": change,
-            }
-            for entity_id, change in changes.items()
-        ],
+        insert(AuditLog).from_select(
+            ["project_id", "actor_ref", "action", "entity_type", "entity_id", "changes_json"],
+            select(
+                *(literal(value) for value in same),
+                rows.c.entity_id,
+                cast(rows.c.changes, JSONB),
+            ).order_by(rows.c.place),
+        )
     )

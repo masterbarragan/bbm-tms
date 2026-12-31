@@ -16,3 +16,10 @@ export const CASE_KEY_FORMAT = {
 
 export const formatDateTime = (value: string) =>
   new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** The longest text to search for. The server takes no more. */
+export const SEARCH_LIMIT = 200;
+
+/** Such as "1 case" and "2,000 cases". */
+export const countOf = (number: number, one: string) =>
+  `${number.toLocaleString("en")} ${one}${number === 1 ? "" : "s"}`;

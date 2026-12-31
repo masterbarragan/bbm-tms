@@ -1,19 +1,16 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { SelectField, TextField } from "../../components/Field";
-import { Form } from "../../components/Form";
+import { useId, useRef, useState } from "react";
+import { SelectField } from "../../components/Field";
+import { SearchField } from "../../components/SearchField";
 import { keepFocusInPage } from "../../lib/focus";
 import { TagPicker } from "../tags/TagPicker";
 import { withTyped } from "../tags/api";
 import {
   CHOICES,
   SORT_LABELS,
-  TEXT_LIMIT,
   countChosen,
   type Choice,
   type Filters,
 } from "./filters";
-
-const TYPING_PAUSE_MS = 300;
 
 interface Props {
   filters: Filters;
@@ -35,7 +32,14 @@ export function FilterBar({ filters, onChange, onClear, cleared, isPaused }: Pro
   return (
     <div className="filters">
       <div className="filter-row">
-        <SearchField key={cleared} q={filters.q} isPaused={isPaused} onSearch={(q) => onChange({ q })} />
+        <SearchField
+          key={cleared}
+          what="Test cases"
+          label="Search by key or words"
+          q={filters.q}
+          isPaused={isPaused}
+          onSearch={(q) => onChange({ q })}
+        />
         <SelectField
           label="Sort by"
           name="sort"
@@ -108,52 +112,6 @@ export function FilterBar({ filters, onChange, onClear, cleared, isPaused }: Pro
         )}
       </div>
     </div>
-  );
-}
-
-/** Searches when the typing pauses, or at once with Enter. */
-function SearchField(props: { q: string; isPaused: boolean; onSearch: (q: string) => void }) {
-  const { q, isPaused, onSearch } = props;
-  const [text, setText] = useState(q);
-  const [shown, setShown] = useState(q);
-  /** What this field asked for last. Any other `q` comes from a link, Back or "Clear filters". */
-  const [asked, setAsked] = useState<string | null>(null);
-  if (q !== shown) {
-    setShown(q);
-    if (q !== asked) {
-      setText(q);
-      setAsked(null);
-    }
-  }
-  const words = text.trim().slice(0, TEXT_LIMIT);
-  const search = (next: string) => {
-    setAsked(next);
-    onSearch(next);
-  };
-  const searchAfterPause = useEffectEvent(search);
-  useEffect(() => {
-    if (words === q || isPaused) return;
-    const timer = setTimeout(() => searchAfterPause(words), TYPING_PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [words, q, isPaused]);
-  return (
-    <Form
-      role="search"
-      aria-label="Test cases"
-      onSubmit={() => {
-        if (words !== q) search(words);
-      }}
-    >
-      <TextField
-        label="Search by key or words"
-        type="search"
-        name="q"
-        value={text}
-        maxLength={TEXT_LIMIT}
-        autoComplete="off"
-        onChange={(event) => setText(event.target.value)}
-      />
-    </Form>
   );
 }
 

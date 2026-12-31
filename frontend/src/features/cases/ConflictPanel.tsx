@@ -14,6 +14,8 @@ interface Props {
   followed: Detail[];
   /** Details that both changed. Saving puts `mine` in place of theirs. */
   replaced: Detail[];
+  /** Names of shared steps that got other text. The form has it already. */
+  refreshed: string[];
   mine: Pick<TestCase, Detail>;
   /** What the user started from. */
   base: Base | null;
@@ -24,7 +26,7 @@ interface Props {
 
 /** Shown in the form when someone else changed the case first. Nothing typed is lost. */
 export function ConflictPanel(props: Props) {
-  const { theirs, followed, replaced, mine, base, onReplace, onRestored } = props;
+  const { theirs, followed, replaced, refreshed, mine, base, onReplace, onRestored } = props;
   // Deleted and created again with the same key.
   const isOther = base !== null && theirs.created_at !== base.created_at;
   const project = useProject();
@@ -56,7 +58,7 @@ export function ConflictPanel(props: Props) {
           ? "An archived test case has to be restored before you can save."
           : "Look at the latest version first. If you replace it, your title, preconditions and steps are saved on top, and the latest ones stay in the version history."}
       </p>
-      {(replaced.length > 0 || followed.length > 0) && (
+      {(replaced.length > 0 || followed.length > 0 || refreshed.length > 0) && (
         <ul>
           {replaced.map((name) => (
             <li key={name}>
@@ -73,6 +75,12 @@ export function ConflictPanel(props: Props) {
               <strong>{detailLabel(theirs, name)}</strong>. You had not changed{" "}
               {name === "tags" ? "them, so they stay" : "it, so it stays"} that way unless you change{" "}
               {name === "tags" ? "them" : "it"} now.
+            </li>
+          ))}
+          {refreshed.map((name) => (
+            <li key={name}>
+              The shared step <strong>{name}</strong> has new text. Your steps show it already, and
+              it stays that way when you save.
             </li>
           ))}
         </ul>

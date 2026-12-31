@@ -22,6 +22,11 @@ test.each([".tag", "dialog", ".page-notice", ".conflict", ".plain-text"])(
   (selector) => expect(values(selector, "overflow-wrap")).toEqual(["anywhere"]),
 );
 
+test("a long word in the name of a shared step never widens the page of a case", () => {
+  const parts = ".shared-group :is(h3, legend, .hint)";
+  expect(values(parts, "overflow-wrap")).toEqual(["anywhere"]);
+});
+
 test.each(["button", ".button", "legend", "label", "th"])(
   "the words of %s never break, also inside those",
   (selector) => expect(values(selector, "overflow-wrap")).toEqual(["break-word"]),
@@ -48,4 +53,8 @@ test("the list of cases fits next to the menu at 1024 px", () => {
   expect(width(".case-table :is(th, td):not(.check)", "padding-inline")).toBeLessThanOrEqual(0.5);
   const columns = [".case-title", "td .tags", ".last-change"].map((column) => width(column, "min-width"));
   expect(columns.reduce((sum, column) => sum + column)).toBeLessThanOrEqual(22.25);
+});
+
+test("the search in the dialog for shared steps never sticks out of it on a phone", () => {
+  expect(values(".insert-shared input", "width")).toEqual(["100%"]);
 });

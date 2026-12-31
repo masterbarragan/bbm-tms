@@ -110,13 +110,16 @@ def lock_project(
     """Open the project for a change to what it consists of. Such changes take turns.
 
     Call it instead of `open_project` to create or delete a test case, to change
-    the tags of the project or of a case, and to change members. The order of locks
-    is the same everywhere, so that no two requests ever wait for each other:
+    the tags of the project or of a case, to change a shared step, and to change
+    members. The order of locks is the same everywhere, so that no two requests ever
+    wait for each other:
 
     1. the project, with this function, before anything else
-    2. test cases, in the order of their ids if there are several
+    2. shared steps, in the order of their ids: `hold_shared_steps` for saving a case
+       that uses them, and a full lock for changing one
+    3. test cases, in the order of their ids if there are several
 
-    Never ask for the project lock while holding a case. Tags have no lock of
+    Never ask for a lock while holding one further down. Tags have no lock of
     their own: whoever may change them holds the project. A change of a case that
     leaves its tags alone, such as archiving, only locks the case, and then calls
     `check_again`.

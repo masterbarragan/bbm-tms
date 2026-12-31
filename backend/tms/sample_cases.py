@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from tms.features.cases.schemas import CaseCreate, CaseUpdate, Step
+from tms.features.shared_steps.schemas import SharedStepCreate
 
 LEO = "leo@example.com"
 MIA = "mia@example.com"
@@ -15,6 +16,15 @@ class SampleCase:
     edits: tuple[tuple[str, CaseUpdate], ...] = ()
     """Who changes the case afterwards, and how. Revisions count up from 1."""
     archived: bool = False
+    starts_with: str | None = None
+    """The name of the sample shared step that comes before the steps in `data`."""
+
+
+@dataclass(frozen=True)
+class SampleSharedStep:
+    data: SharedStepCreate
+    author: str = MIA
+    archived: bool = False
 
 
 def _step(action: str, expected: str = "", data: str = "") -> Step:
@@ -26,6 +36,46 @@ PAY = [
     _step("Choose the saved card", "The last four digits are shown", "Visa ending in 4242"),
     _step("Confirm the payment", "The order confirmation opens"),
 ]
+
+SIGN_IN = "Sign in as a customer"
+FILL_CART = "Put a product in the cart"
+
+SHARED_STEPS: dict[str, list[SampleSharedStep]] = {
+    "web-shop": [
+        SampleSharedStep(
+            SharedStepCreate(
+                name=SIGN_IN,
+                steps=[
+                    _step("Open the shop", "The home page is shown"),
+                    _step("Select Sign in", "The app asks for the email and the password"),
+                    _step(
+                        "Enter the email and the password",
+                        "The name of the customer is at the top",
+                        "customer@example.com",
+                    ),
+                ],
+            )
+        ),
+        SampleSharedStep(
+            SharedStepCreate(
+                name=FILL_CART,
+                steps=[
+                    _step("Search for a product", "The product is in the results", "running shoe"),
+                    _step("Open it and select Add to cart", "The cart shows 1 product"),
+                ],
+            ),
+            author=LEO,
+        ),
+        SampleSharedStep(
+            SharedStepCreate(
+                name="Close the cookie banner",
+                steps=[_step("Select Accept all", "The banner disappears")],
+            ),
+            archived=True,
+        ),
+    ],
+    "mobile-app": [],
+}
 
 CASES: dict[str, list[SampleCase]] = {
     "web-shop": [
@@ -172,6 +222,49 @@ CASES: dict[str, list[SampleCase]] = {
                     _step("Enter the email and send", "An email with a link arrives"),
                 ],
             ),
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Change the password of an account",
+                tags=["account"],
+                steps=[
+                    _step("Open the account and select Change password", "Two fields are shown"),
+                    _step("Enter the old and a new password", "A message says that it was saved"),
+                ],
+                status="active",
+            ),
+            starts_with=SIGN_IN,
+        ),
+        SampleCase(
+            CaseCreate(
+                title="See the orders of the last year",
+                tags=["account", "orders"],
+                steps=[_step("Open the account and select Orders", "The newest order is first")],
+                status="active",
+            ),
+            author=LEO,
+            starts_with=SIGN_IN,
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Pay by bank transfer",
+                tags=["checkout", "payments"],
+                steps=[
+                    _step("Go to the checkout and choose Bank transfer", "The account is shown"),
+                    _step("Confirm the order", "The order waits for the payment"),
+                ],
+                priority="high",
+                status="active",
+            ),
+            starts_with=FILL_CART,
+        ),
+        SampleCase(
+            CaseCreate(
+                title="Change the number of products in the cart",
+                tags=["cart"],
+                steps=[_step("Set the number to 3", "The total is three times the price")],
+            ),
+            starts_with=FILL_CART,
         ),
     ],
     "mobile-app": [

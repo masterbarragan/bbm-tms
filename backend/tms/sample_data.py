@@ -17,11 +17,14 @@ from tms.features.accounts.models import User
 from tms.features.accounts.schemas import UserCreate
 from tms.features.cases import service as cases
 from tms.features.cases.models import TestCase, TestCaseVersion
+from tms.features.cases.schemas import SharedStepUse
 from tms.features.projects import service as projects
 from tms.features.projects.models import Project, ProjectMember
+from tms.features.shared_steps import service as shared_steps
+from tms.features.shared_steps.models import SharedStep
 from tms.features.tags import service as tags
 from tms.features.tags.schemas import BulkTags
-from tms.sample_cases import CASES, SampleCase
+from tms.sample_cases import CASES, SHARED_STEPS, SampleCase
 
 USERS = {
     "ana@example.com": "Ana Admin",
@@ -161,6 +164,9 @@ def seed(session: Session, superadmin: UserCreate) -> list[str]:
         added.append(f"project {sample.name}")
 
     for sample in PROJECTS:
+        if count := _seed_shared_steps(session, sample.slug):
+            steps_text = "1 shared step" if count == 1 else f"{count} shared steps"
+            added.append(f"{steps_text} in {sample.name}")
         if count := _seed_cases(session, sample.slug):
             cases_text = "1 test case" if count == 1 else f"{count} test cases"
             added.append(f"{cases_text} in {sample.name}")
@@ -176,18 +182,21 @@ def _seed_cases(session: Session, slug: str) -> int:
     """
     project_id = _project_id(session, slug)
     samples = CASES[slug]
-    if session.scalar(select(TestCase.id).where(TestCase.project_id == project_id).limit(1)):
-        title = AuditLog.changes_json["title"].astext
-        had = set(
-            session.scalars(
-                select(title).where(
-                    AuditLog.project_id == project_id, AuditLog.action == "test_case.create"
-                )
+    if _has_cases(session, project_id):
+        had = _names_created(session, project_id, "test_case.create", "title")
+        if not _is_sample(had, slug):
+            return 0
+        samples = [sample for sample in samples if sample.data.title not in had]
+    shared = {
+        name: SharedStepUse(shared_step_id=shared_id)
+        for name, shared_id in session.execute(
+            select(SharedStep.name, SharedStep.id).where(
+                SharedStep.project_id == project_id, SharedStep.is_archived.is_(False)
             )
         )
-        if not had & {sample.data.title for sample in samples}:
-            return 0  # Someone's own project that happens to have this name.
-        samples = [sample for sample in samples if sample.data.title not in had]
+    }
+    # Someone may have archived or renamed a shared step.
+    samples = [s for s in samples if s.starts_with is None or s.starts_with in shared]
     people = _people_who_write(session, project_id)
     if not people:
         return 0
@@ -198,12 +207,58 @@ def _seed_cases(session: Session, slug: str) -> int:
 
     for sample in samples:
         author = person(sample.author)
-        case = cases.create_case(session, author, project_id, sample.data)
+        data = sample.data
+        if sample.starts_with is not None:
+            data = data.model_copy(update={"steps": [shared[sample.starts_with], *data.steps]})
+        case = cases.create_case(session, author, project_id, data)
         for email, edit in sample.edits:
             cases.update_case(session, person(email), project_id, case.key, edit)
         if sample.archived:
             cases.archive_case(session, author, project_id, case.key)
     return len(samples)
+
+
+def _seed_shared_steps(session: Session, slug: str) -> int:
+    """Add the sample shared steps that a sample project never had."""
+    project_id = _project_id(session, slug)
+    if _has_cases(session, project_id) and not _is_sample(
+        _names_created(session, project_id, "test_case.create", "title"), slug
+    ):
+        return 0
+    people = _people_who_write(session, project_id)
+    had = _names_created(session, project_id, "shared_step.create", "name") | set(
+        session.scalars(select(SharedStep.name).where(SharedStep.project_id == project_id))
+    )
+    samples = [sample for sample in SHARED_STEPS[slug] if sample.data.name not in had]
+    if not people:
+        return 0
+    for sample in samples:
+        author = people.get(sample.author) or next(iter(people.values()))
+        made = shared_steps.create_shared_step(session, author, project_id, sample.data)
+        if sample.archived:
+            shared_steps.set_archived(session, author, project_id, made.id, archived=True)
+    return len(samples)
+
+
+def _has_cases(session: Session, project_id: int) -> bool:
+    found = select(TestCase.id).where(TestCase.project_id == project_id).limit(1)
+    return session.scalar(found) is not None
+
+
+def _is_sample(titles: set[str], slug: str) -> bool:
+    """False for someone's own project that happens to have this name."""
+    return not titles.isdisjoint(sample.data.title for sample in CASES[slug])
+
+
+def _names_created(session: Session, project_id: int, action: str, name: str) -> set[str]:
+    """The names that things had when they were made, also of those deleted since."""
+    return set(
+        session.scalars(
+            select(AuditLog.changes_json[name].astext).where(
+                AuditLog.project_id == project_id, AuditLog.action == action
+            )
+        )
+    )
 
 
 def _seed_tags(session: Session, slug: str) -> int:

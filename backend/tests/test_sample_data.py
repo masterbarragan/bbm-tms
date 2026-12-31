@@ -25,7 +25,7 @@ def counts(world: World) -> dict[str, int]:
 
 
 def test_seeding_gives_people_who_can_sign_in_with_different_roles(world: World) -> None:
-    assert len(seed(world)) == 10
+    assert len(seed(world)) == 11
     listed = {
         name: {
             project["slug"]: project["role"]
@@ -66,7 +66,7 @@ def sample_keys(world: World, name: str, slug: str) -> tuple[list[str], list[str
 def test_the_sample_projects_have_cases_with_history(world: World) -> None:
     seed(world)
     web, archived = sample_keys(world, "mia", "web-shop")
-    assert (len(web), len(archived)) == (12, 1)
+    assert (len(web), len(archived)) == (16, 1)
     assert "SHOP-T101" in web
     assert sample_keys(world, "mia", "mobile-app") == (["TC-3", "TC-2", "TC-1"], [])
     assert "TC-1" in web
@@ -74,7 +74,7 @@ def test_the_sample_projects_have_cases_with_history(world: World) -> None:
         versions = session.execute(
             text("SELECT current_version, count(*) FROM test_cases GROUP BY 1 ORDER BY 1")
         ).all()
-    assert [tuple(row) for row in versions] == [(1, 14), (2, 1), (3, 1)]
+    assert [tuple(row) for row in versions] == [(1, 18), (2, 1), (3, 1)]
 
 
 def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) -> None:
@@ -89,8 +89,8 @@ def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) ->
         mia = "(SELECT id FROM users WHERE email = 'mia@example.com')"
         session.execute(text(f"DELETE FROM project_members WHERE user_id = {leo}"))
         session.execute(text(f"UPDATE project_members SET role = 'viewer' WHERE user_id = {mia}"))
-    assert seed(world) == ["13 test cases in Web shop", "3 test cases in Mobile app"]
-    assert len(sample_keys(world, "mia", "web-shop")[0]) == 12
+    assert seed(world) == ["17 test cases in Web shop", "3 test cases in Mobile app"]
+    assert len(sample_keys(world, "mia", "web-shop")[0]) == 16
     assert seed(world) == []
 
 
@@ -116,21 +116,41 @@ def tags_in(world: World, slug: str) -> dict[str, int]:
         return {name: count for name, count in rows}
 
 
+USING = "SELECT test_case_id FROM test_case_versions WHERE steps_json @? '$[*].shared_step_id'"
+
+
+def forget_cases(world: World, which: str) -> None:
+    """The cases that this query finds were never there."""
+    with world.database.transaction() as session:
+        found = {"ids": list(session.scalars(text(which)))}
+        for table in ("test_case_tags", "test_case_versions"):
+            session.execute(text(f"DELETE FROM {table} WHERE test_case_id = ANY(:ids)"), found)
+        session.execute(
+            text(
+                "DELETE FROM audit_logs WHERE entity_type = 'test_case'"
+                " AND entity_id::bigint = ANY(:ids)"
+            ),
+            found,
+        )
+        session.execute(text("DELETE FROM test_cases WHERE id = ANY(:ids)"), found)
+
+
+def make_it_look_like_s03(world: World) -> None:
+    """The sample data as S03 left it: no shared steps, and not the cases that use them."""
+    forget_cases(world, USING)
+    with world.database.transaction() as session:
+        session.execute(text("DELETE FROM shared_steps"))
+        session.execute(text("DELETE FROM audit_logs WHERE entity_type = 'shared_step'"))
+
+
 def make_it_look_like_s02(world: World) -> None:
-    """The sample data as S02 left it: no tags, and not the case that S03 added."""
+    """The sample data as S02 left it: no tags either, and not the case that S03 added."""
+    make_it_look_like_s03(world)
+    forget_cases(world, "SELECT id FROM test_cases WHERE title = 'Restablecer la contraseña'")
     with world.database.transaction() as session:
         session.execute(text("TRUNCATE test_case_tags, tags CASCADE"))
         session.execute(text("DELETE FROM audit_logs WHERE action LIKE 'tag.%'"))
         session.execute(text("UPDATE audit_logs SET changes_json = changes_json - 'tags'"))
-        new = "(SELECT id FROM test_cases WHERE title = 'Restablecer la contraseña')"
-        session.execute(text(f"DELETE FROM test_case_versions WHERE test_case_id = {new}"))
-        session.execute(
-            text(
-                "DELETE FROM audit_logs WHERE action = 'test_case.create'"
-                f" AND entity_id = {new}::text"
-            )
-        )
-        session.execute(text("DELETE FROM test_cases WHERE title = 'Restablecer la contraseña'"))
 
 
 def test_sample_cases_from_before_get_tags_and_changes_of_a_user_stay(world: World) -> None:
@@ -159,20 +179,46 @@ def test_sample_cases_from_before_get_tags_and_changes_of_a_user_stay(world: Wor
     own = world.client.post(url, json={"title": "Pay with a saved card"}, headers=leo).json()
 
     messages = seed(world)
-    assert messages[0] == "1 test case in Web shop"
-    assert messages[1].startswith("tags on ")
+    assert messages[:2] == ["3 shared steps in Web shop", "5 test cases in Web shop"]
     assert messages[2].startswith("tags on ")
+    assert messages[3].startswith("tags on ")
     for case in (own_tags, no_tags, archived, own):
         assert world.client.get(f"{url}/{case['key']}", headers=leo).json() == case
     tags = tags_in(world, "web-shop")
     assert tags.pop("mine") == 1
-    assert tags.keys() < fresh.keys()  # `payments` was only on cases that were left alone.
-    assert fresh.keys() - tags.keys() == {"payments"}
+    assert tags.keys() == fresh.keys()
+    # On cases that were left alone, `payments` did not come back.
+    assert (tags["payments"], fresh["payments"]) == (1, 4)
     tagged = world.client.get(f"{url}/search?tags=smoke", headers=leo).json()["items"]
     assert all(case["version"] <= 3 for case in tagged)
     before = counts(world)
     assert seed(world) == []
     assert counts(world) == before
+
+
+def library(world: World, archived: bool = False) -> dict[str, int]:
+    """The shared steps of Web shop with their number of cases."""
+    leo = world.login("leo")
+    projects = world.client.get("/api/v1/projects", headers=leo).json()
+    project = next(item["id"] for item in projects if item["slug"] == "web-shop")
+    url = f"/api/v1/projects/{project}/shared-steps?archived={archived}"
+    items = world.client.get(url, headers=leo).json()["items"]
+    return {item["name"]: item["case_count"] for item in items}
+
+
+def test_two_shared_steps_are_used_in_four_sample_cases_and_one_is_archived(world: World) -> None:
+    seed(world)
+    assert library(world) == {"Put a product in the cart": 2, "Sign in as a customer": 2}
+    assert library(world, archived=True) == {"Close the cookie banner": 0}
+
+
+def test_sample_projects_from_before_get_the_shared_steps_and_their_cases(world: World) -> None:
+    seed(world)
+    fresh = library(world)
+    make_it_look_like_s03(world)
+    assert seed(world) == ["3 shared steps in Web shop", "4 test cases in Web shop"]
+    assert library(world) == fresh
+    assert seed(world) == []
 
 
 def test_a_users_own_project_with_a_sample_name_gets_nothing(world: World) -> None:
@@ -182,6 +228,13 @@ def test_a_users_own_project_with_a_sample_name_gets_nothing(world: World) -> No
     assert not [message for message in seed(world) if message.endswith("Web shop")]
     assert world.client.get(url, headers=world.login("ana")).json()["items"][0]["key"] == own["key"]
     assert tags_in(world, "web-shop") == {}
+    assert library_of(world, project) == 0
+
+
+def library_of(world: World, project: int) -> int:
+    url = f"/api/v1/projects/{project}/shared-steps"
+    total: int = world.client.get(url, headers=world.login("ana")).json()["total"]
+    return total
 
 
 def test_a_deleted_sample_case_does_not_come_back(world: World) -> None:

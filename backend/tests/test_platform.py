@@ -248,6 +248,11 @@ BODIES: dict[tuple[str, str], dict[str, object]] = {
     },
     ("post", "/api/v1/projects/{project_id}/tags"): {"name": "smoke"},
     ("patch", "/api/v1/projects/{project_id}/tags/{tag_id}"): {"name": "smoke"},
+    ("post", "/api/v1/projects/{project_id}/shared-steps"): {
+        "name": "Sign in",
+        "steps": [{"action": "Open"}],
+    },
+    ("patch", "/api/v1/projects/{project_id}/shared-steps/{shared_step_id}"): {"revision": 1},
 }
 
 
