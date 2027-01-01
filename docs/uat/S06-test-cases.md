@@ -23,7 +23,11 @@ Some steps cannot be done on a screen. They are marked:
 | **[Request]** | Send a request to the API, the way a script would |
 | **[Database]** | Look in the test database with a database client |
 
+| **[Spreadsheet]** | Open the file with a double click in a real spreadsheet program, such as Google Sheets, LibreOffice or Excel. Any program is fine. If you have none, mark the step as simulated or not run, never as seen. |
+
 All other steps are done on the screen, with a mouse or keyboard.
+
+Programs separate columns with a comma or with a semicolon, which depends on the language and region of the computer. Where a case says "your separator", it means the one of your program. Use a browser in Spanish (Colombia), unless the case says otherwise.
 
 ### People
 
@@ -59,6 +63,8 @@ Test cases in Shop, written by Mia:
 | `OLD-1` | Print a coupon | Archived. Step `Press Print`. |
 | `TXT-1` | `=1+1` | Precondition with two lines, `"Quoted"; with semicolon` and `'=1+1 and contraseña`. Tag `smoke`. Step action `-5 articles`, test data `@home`, expected `+1 article`. |
 | `TXT-2` | `=HYPERLINK("http://x.example","Click")` | No tag. Step `'=1+1`. |
+| `TXT-3` | `a,=1+1` | No tag. Precondition with three lines, `Prices:`, `- low` and `- high`. Step `Look`, expected `Result;=SUM(40+2)`. |
+| `TXT-4` | `Say '+','-' and '@'` | No tag. Precondition `Try '+', '-' and '@'`. Step `Enter a;'=2+2`, test data `b,'=3+3`. |
 
 ## Files
 
@@ -135,7 +141,7 @@ ZED-T2,Empty search,Draft,,/search,Press Enter,,A hint is shown
 - `automated` for 1 and `is-not-automated` for the others, `severity` major, `type` security for 1 and functional for the others
 - `milestone` `Spring` for 1 and 2, `is_flaky` `yes` for 3
 
-Others: `names.csv` (`Key,Title` with `contraseña`, `größe` and `façade`), in UTF-8 with a byte order mark, in UTF-8 without one, and in Windows-1252, once each with commas, semicolons and tabs. `photo.csv`, which is a PNG picture with another name. `empty.csv` with nothing in it. `headers.csv` with only `Key,Title`. `no-title.csv` with `Number,Comment` and a row. `quote.csv`, where a quote is opened in row 3 and never closed. `just-under.csv`, a little under 5 MB with many quotes and line breaks. `too-big.csv`, 1 byte over 5,242,880. `5001.csv` with 5,001 test cases. `2000.csv` with 2,000 test cases of 5 steps each.
+Others: `names.csv` (`Key,Title` with `contraseña`, `größe` and `façade`), in UTF-8 with a byte order mark, in UTF-8 without one, and in Windows-1252, once each with commas, semicolons and tabs. `photo.csv`, which is a PNG picture with another name. `empty.csv` with nothing in it. `headers.csv` with only `Key,Title`. `no-title.csv` with `Number,Comment` and a row. `quote.csv`, where a quote is opened in row 3 and never closed. `just-under.csv`, a little under 5 MB with many quotes and line breaks. `too-big.csv`, 1 byte over 5,242,880. `5001.csv` with 5,001 test cases. `50000-steps.csv` and `50001-steps.csv` with 5,000 test cases that have 50,000 and 50,001 steps together, one per row. `2000.csv` with 2,000 test cases of 5 steps each.
 
 ### Acceptance points
 
@@ -150,11 +156,11 @@ Others: `names.csv` (`Key,Title` with `contraseña`, `größe` and `façade`), i
 | AC7 | Once only | 15, 28 |
 | AC8 | Keys, versions, no key, prefix | 02, 03, 06, 07 |
 | AC9 | Fields left out or empty | 08 |
-| AC10 | 5 MB and 5,000 | 10 |
+| AC10 | 5 MB, 5,000 test cases and 50,000 steps | 10 |
 | AC11 | Accents and separators | 09 |
 | AC12 | Export what you see | 17 |
 | AC13 | There and back | 18, 19 |
-| AC14 | No formulas | 20 |
+| AC14 | No formulas, with both separators | 01, 20 |
 | AC15 | Roles, isolation, audit | 21, 22 |
 | AC16 | Approvals | 02, 03 |
 | AC17 | 2,000 in under 20 seconds | 24 |
@@ -178,9 +184,13 @@ Others: `names.csv` (`Key,Title` with `contraseña`, `größe` and `façade`), i
 |---|---|---|
 | 1 | Open the test cases of the empty project and look for a way to bring in many at once. | "Import" is in sight. |
 | 2 | Open it and read, without choosing a file. | You learn which formats are accepted, the limit of 5 MB, that Excel files must be saved as CSV, and that nothing changes before you confirm. |
-| 3 | Get the sample file. | A file is downloaded. In a spreadsheet program it shows columns and a test case with several steps. |
-| 4 | Choose the sample file and go on to the preview without changing anything. | Everything in it is new, with 0 errors. |
-| 5 | Import it, then open one of the test cases. | The result tells the number. You find the test cases from there. The steps are in the order of the file. |
+| 3 | Look at what you can choose for the sample file. | You are asked what your spreadsheet program separates columns with. With a browser in Spanish (Colombia), the semicolon is chosen already. You understand what to do if you do not know. |
+| 4 | Get the sample file. | A file is downloaded, with the headers `Key`, `Title` and so on. |
+| 5 | **[Spreadsheet]** Open it. | One column for each field, and a test case with several steps in several rows. |
+| 6 | Choose the sample file and go on to the preview without changing anything. | Everything in it is new, with 0 errors. |
+| 7 | Import it, then open one of the test cases. | The result tells the number. You find the test cases from there. The steps are in the order of the file. |
+| 8 | Get the sample file again. In it, write a test case by hand: key `HAND-1`, title `'+' is a sign`, preconditions `Try '+', '-' and '@'`, action `Enter 1,'-2`, expected result `'=1+1`. Save it as CSV, and import it. | `HAND-1` is new. It has exactly the text that you wrote, with every `'`. |
+| 9 | Open the page with a browser in English (United States). | The comma is chosen already. |
 
 ## UAT-S06-02 A lead checks a spreadsheet with mistakes before anything changes
 
@@ -296,6 +306,8 @@ Others: `names.csv` (`Key,Title` with `contraseña`, `größe` and `façade`), i
 | 1 | Choose `too-big.csv`. | You are told at once that it is over 5 MB, and what you can do. |
 | 2 | Choose `5001.csv`. | You are told that 5,000 is the most, and can split the file. |
 | 3 | Choose `just-under.csv`. | It is read, and the preview opens. |
+| 4 | Choose `50001-steps.csv`. | You are told that 50,000 steps is the most, and how many the file has. |
+| 5 | Choose `50000-steps.csv`. | It is read, and the preview opens with 5,000 new. |
 
 ## UAT-S06-11 A team moves from Qase
 
@@ -316,7 +328,7 @@ Others: `names.csv` (`Key,Title` with `contraseña`, `größe` and `façade`), i
 ## UAT-S06-12 The real export from Qase
 
 **Role:** the owner of the file. **Priority:** high. **Covers:** AC18 with the real file.
-**In place first:** the real Qase export of 2026-12-31, on your own computer. Nobody else can run this case, so it is **not run** until you do.
+**In place first:** the real Qase export of 2026-12-31, on your own computer. It can only be run on a computer that has the file. Somebody who runs it without Qase compares with the content of the file instead, and says so in the run.
 
 Keep the file outside the repo. Do not write words from it in the repo, in a run or in a chat. Numbers are fine.
 
@@ -331,12 +343,12 @@ You need about half an hour, a spreadsheet program, and Qase open in another win
 | 5 | Look at the example under the column `tags`. Note which sign is between two tags: a comma, a semicolon or something else. | A comma. With any other sign, two tags would become one. Write down the sign, because this is a problem to report. |
 | 6 | Find "In front of keys that are only a number". Enter `SHOP-`, unless it is there already. Leave the tick for suites on. Press "Preview". | **499 new, 0 changed, 0 unchanged, 0 with errors.** |
 | 7 | Read "Not imported". | **84 rows that are suites and not cases.** Also each column that is left out, with the number of test cases that use it. You miss nothing that is not in this list. |
-| 8 | Open the table of suites with a changed tag, and read it from top to bottom. | You recognise each suite from its tag. A long path starts with `…` and keeps its end. A comma became a semicolon. Write down how many suites are in the table, and whether signs such as `~aku5ke` disturb you. |
+| 8 | Look for a table of suites with a changed tag. It is only there if a path is too long, or has a comma or a capital letter. If there is one, read it from top to bottom. | You recognise each suite from its tag. A long path starts with `…` and keeps its end. A comma became a semicolon. Write down how many suites are in the table, and whether signs such as `~aku5ke` disturb you. |
 | 9 | Press "Import", with a clock. | "499 cases created" and 0 skipped, in less than 20 seconds. |
-| 10 | Go to the list of test cases. Press "Export", then "Download CSV". Open the file in a spreadsheet program. If everything is in one column, import it there as text with commas and UTF-8 instead. In an empty cell, enter `=COUNT(H:H)`, or `=CONTAR(H:H)` in Spanish. Column H is `step`. | **3120**, the number of steps. |
+| 10 | Go to the list of test cases. Press "Export", choose your separator, then "Download CSV". Open the file in a spreadsheet program. In an empty cell, enter `=COUNT(H:H)`, or `=CONTAR(H:H)` in Spanish. Column H is `step`. | **3120**, the number of steps. |
 | 11 | Open "Tags". Count the tags that start with `suite:`. | 81. Fewer only if two suites have exactly the same path. |
 | 12 | Choose three suites that you know well. Press each tag, and compare the number of test cases with the same suite in Qase, without the suites inside it. | The same numbers. |
-| 13 | Open five test cases next to Qase: the first, the last, one with many steps, one with quotes and slashes, and one with accents. | The same title, steps, expected results and test data, in the same order. No `\/` or `\"` is left. Description, preconditions and postconditions are each under their own heading. None of them says only "None". |
+| 13 | Open five test cases next to Qase: the first, the last, one with many steps, one with quotes and slashes, and one with accents. | The same title, steps, expected results and test data, in the same order. No `\/` or `\"` is left, unless the text in Qase has it too. Description, preconditions and postconditions are each under their own heading. None of them says only "None". |
 | 14 | Open a test case that has two or more tags in Qase. | Each tag is a tag of its own, next to the one for the suite. |
 | 15 | Import the same file again, with the same prefix, up to the preview. | **0 new, 0 changed, 499 unchanged.** There is nothing to import. |
 | 16 | If you do not need the trial any more: a project cannot be deleted on the screen. `uv run python -m tms clear` in `backend` deletes **all** local data except the superadmin, and asks first. | Only if you want that. |
@@ -395,7 +407,7 @@ You need about half an hour, a spreadsheet program, and Qase open in another win
 
 | # | Step | Expected result |
 |---|---|---|
-| 1 | Filter the list by the tag `smoke`, and note the keys. Export it as CSV. | You can tell before the download that only the filtered ones are exported. The file has exactly these keys. |
+| 1 | Filter the list by the tag `smoke`, and note the keys. Export it as CSV. | You can tell before the download that only the filtered ones are exported, and which separator the file will have. The file has exactly these keys. |
 | 2 | Add the priority high to the filter, and export it as JSON. | Only the test cases with both. |
 | 3 | Remove the filters and export as CSV. | All test cases that are not archived. |
 | 4 | Search for `nothing like this`, and look for the export. | "No cases match". There is no download. |
@@ -410,9 +422,9 @@ You need about half an hour, a spreadsheet program, and Qase open in another win
 
 | # | Step | Expected result |
 |---|---|---|
-| 1 | Export all test cases as CSV, and choose the file in the import. | It is recognised as an export of the TMS. All are unchanged, 0 errors. |
-| 2 | Do the same with JSON. | All are unchanged. |
-| 3 | Do both with Shop, which has `TXT-1`, `TXT-2` and `LOG-1`. | All are unchanged. |
+| 1 | Export all test cases as CSV with commas, and choose the file in the import. | It is recognised as an export of the TMS. All are unchanged, 0 errors. |
+| 2 | Do the same with semicolons, and with JSON. | All are unchanged. |
+| 3 | Do all three with Shop, which has `TXT-1` to `TXT-4` and `LOG-1`. | All are unchanged. |
 
 ## UAT-S06-19 A lead edits an export in a spreadsheet and brings it back
 
@@ -421,21 +433,28 @@ You need about half an hour, a spreadsheet program, and Qase open in another win
 
 | # | Step | Expected result |
 |---|---|---|
-| 1 | Filter by the tag `login` and export it as CSV. Open it in a spreadsheet program, change the title of `LOG-1` to `See old orders and invoices`, and save it as CSV. | The program shows one row per step. |
-| 2 | Choose the saved file. | 1 changed, `LOG-1`. All others are unchanged. No warning about a shared step. |
-| 3 | Import it, and open `LOG-1`. | The new title, version 2. The shared step is still linked. |
-| 4 | Choose `link-changed.csv` and open the preview. | There is a warning that `LOG-1` loses its link to the shared step. |
-| 5 | Import it, and open `LOG-1`. | The steps are as in the file, without the shared step. The shared step itself is not changed. |
+| 1 | Filter by the tag `login` and export it as CSV, with your separator. | The separator of your program is chosen already, or you can find out which one it is. |
+| 2 | **[Spreadsheet]** Open it, change the title of `LOG-1` to `See old orders and invoices`, and save it as CSV. | One column for each field, one row per step, and accents as in the TMS. |
+| 3 | Choose the saved file. | 1 changed, `LOG-1`. All others are unchanged. No warning about a shared step. |
+| 4 | Import it, and open `LOG-1`. | The new title, version 2. The shared step is still linked. |
+| 5 | Choose `link-changed.csv` and open the preview. | There is a warning that `LOG-1` loses its link to the shared step. |
+| 6 | Import it, and open `LOG-1`. | The steps are as in the file, without the shared step. The shared step itself is not changed. |
 
 ## UAT-S06-20 A spreadsheet does not run what is in a test case
 
-**Role:** viewer (Sam). **Priority:** high. **Covers:** AC14.
+**Role:** viewer (Sam), and QA lead (Leo) for step 6. **Priority:** high. **Covers:** AC13, AC14.
 **In place first:** Shop.
+
+The export puts a `'` in front of `=`, `+`, `-` and `@`, wherever a program could start a cell with them: at the start of a text, and after each comma, semicolon, tab or line break in it.
 
 | # | Step | Expected result |
 |---|---|---|
-| 1 | Export all as CSV and open it in a spreadsheet program. | The title of `TXT-1` is shown as the text `'=1+1`, not as 2. The title of `TXT-2` is the text of the formula with a `'` in front, not a link. The spec adds the `'`. The cells with `-5 articles`, `@home` and `+1 article` are text. |
+| 1 | Export all as CSV with your separator. **[Spreadsheet]** Open it. | One column for each field. The title of `TXT-1` is shown as the text `'=1+1`, not as 2. The title of `TXT-2` is the text of the formula with a `'` in front, not a link. The cells with `-5 articles`, `@home` and `+1 article` are text. |
 | 2 | Look at the accents. | `contraseña` is right. |
+| 3 | Look at `TXT-3`. | The title is `a,'=1+1` and the expected result is `Result;'=SUM(40+2)`, each in one cell. Nothing shows 2 or 42. In the precondition, the lines are `'- low` and `'- high`. |
+| 4 | Export all as CSV with the other separator, and open it with a double click too. | All may be in one column or cut into other cells, because the separator is wrong. No cell is a formula, and nothing shows 2 or 42. |
+| 5 | In the TMS, open `TXT-3` and `TXT-4`. | The text is as before, without added signs. |
+| 6 | As Leo, choose both files in the import, one after the other. | All are unchanged. |
 
 ## UAT-S06-21 Who may import
 

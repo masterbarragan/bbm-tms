@@ -1,4 +1,5 @@
 import type { ChosenFile } from "./api";
+import type { Separator } from "./SeparatorField";
 
 /** The same as MAX_IMPORT_BYTES in the backend, which has the last word. */
 const MAX_MB = 5;
@@ -50,13 +51,23 @@ export function saveFile(name: string, content: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-const SAMPLE = `key,title,preconditions,priority,kind,status,tags,step,action,data,expected
+/**
+ * Without semicolons in its texts, because they become the separator. The headers differ from
+ * those of an export by their capitals. People fill this file in by hand, and the import would
+ * otherwise take away each `'` that an export puts in front of risky signs.
+ */
+const SAMPLE = `Key,Title,Preconditions,Priority,Kind,Status,Tags,Step,Action,Data,Expected
 DEMO-1,Pay with a saved card,The customer has a saved card.,high,manual,active,"checkout, smoke",1,Open the cart,,The total is shown
 DEMO-1,,,,,,,2,Choose the saved card,Visa ending in 4242,The last four digits are shown
 DEMO-1,,,,,,,3,Confirm the payment,,The order confirmation opens
 DEMO-2,Sign out,,medium,manual,draft,account,1,Select Sign out,,The start page opens
 `;
 
-export const saveSample = () =>
+export function saveSample(separator: Separator) {
+  const text =
+    separator === "comma"
+      ? SAMPLE
+      : SAMPLE.replace(/"[^"]*"|,/g, (part) => (part === "," ? ";" : part));
   // The mark in front tells Excel that it is UTF-8.
-  saveFile("sample-test-cases.csv", new Blob(["\ufeff", SAMPLE], { type: "text/csv" }));
+  saveFile("sample-test-cases.csv", new Blob(["\ufeff", text], { type: "text/csv" }));
+}

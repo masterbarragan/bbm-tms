@@ -1227,6 +1227,15 @@ dialog::backdrop {
   background: rgb(20 30 42 / 45%);
 }
 
+dialog > p + .field {
+  margin-top: 1rem;
+}
+
+/* A long choice or the words of a file field would otherwise make the page wider than a phone. */
+:is(dialog, .wizard-step) > .field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 dialog p + p {
   margin-top: 0.75rem;
 }

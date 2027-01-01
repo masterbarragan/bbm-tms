@@ -11,7 +11,7 @@ Status values: `todo`, `spec` (waiting for approval), `ready` (spec approved), `
 | S03 | Tags and search | S02 | done |
 | S04 | Shared steps | S02 | done |
 | S05 | Case reviews | S02 | done |
-| S06 | Import and export | S03 | uat |
+| S06 | Import and export | S03 | done |
 | S07 | Suites and plans | S03 | ready |
 | S08 | Cycles and execution runner | S04, S07 | ready |
 | S09 | Evidence | S08 | ready |
@@ -104,6 +104,8 @@ An author submits a case and a lead approves it or asks for changes.
   - The queue shows only cases waiting for review in the current project.
 
 ## S06 Import and export
+
+Accepted: 2027-01-01
 
 A team brings its Zephyr or Qase cases in from CSV or JSON, checking the outcome first.
 

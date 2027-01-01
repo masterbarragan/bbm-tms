@@ -16,6 +16,7 @@ IMPORT_PATHS = r"/api/v1/projects/([0-9]{1,18})/test-cases/import(?:/preview)?"
 """The only routes that take more than `MAX_BODY_BYTES`, and only with POST."""
 
 Format = Literal["csv", "json"]
+Separator = Literal["comma", "semicolon"]
 Layout = Literal["tms", "qase", "other"]
 Outcome = Literal["new", "changed", "unchanged", "error"]
 Target = Literal[
@@ -207,3 +208,7 @@ class ExportFilters(CaseFilters):
     """The same as for the search, without pages."""
 
     format: Annotated[Format, Field(description="The kind of file")]
+    separator: Annotated[
+        Separator,
+        Field(description="What separates the cells of a CSV file. JSON has none."),
+    ] = "comma"

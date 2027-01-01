@@ -8,7 +8,7 @@ import csv
 import json
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence, Set
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from io import StringIO
 from itertools import islice, pairwise
@@ -35,8 +35,10 @@ from tms.features.cases.schemas import MAX_STEPS, CaseCreate, Kind, Priority, St
 from tms.features.tags.schemas import MAX_TAGS_PER_CASE
 
 MAX_CASES = 5000
+MAX_TOTAL_STEPS = 50_000
+"""In one file. Each takes far more memory than its text, and the host has little."""
 MAX_ROWS = 1_048_576
-"""As many as a sheet of Excel has. All steps of all cases are half of that."""
+"""As many as a sheet of Excel has."""
 MAX_TAG_ENTRIES = 200
 """Far more than a case can have, in case some are there twice. More are not even looked at."""
 MAX_ERRORS = 5
@@ -126,6 +128,20 @@ def _too_many() -> Invalid:
         f"The file has more than {MAX_CASES:,} test cases. Split it into smaller files.",
         field="content",
     )
+
+
+def _check_steps(total: int) -> None:
+    if total > MAX_TOTAL_STEPS:
+        raise Invalid(
+            f"The file has {total:,} steps, and the limit is {MAX_TOTAL_STEPS:,}. "
+            "Split it into smaller files.",
+            field="content",
+        )
+
+
+def _steps_that_count(steps: Sequence[object]) -> int:
+    """A case with too many steps is an error of its own and gets none of them."""
+    return len(steps) if len(steps) <= MAX_STEPS else 0
 
 
 class Table:
@@ -286,6 +302,7 @@ class _Reader:
         self.uses: Counter[int] = Counter()
         self.suite_paths: dict[str, str] = {}
         self.suite_uses: Counter[str] = Counter()
+        self.total_steps = 0
 
     def cell(self, cells: Sequence[str], target: Target) -> str:
         places = self.places.get(target)
@@ -297,7 +314,7 @@ class _Reader:
             for _, cells, _ in self.table.rows():
                 self.suites.add(cells)
         content = FileContent(cases=[])
-        content.cases = [self._finish(draft) for draft in self._collect(content)]
+        content.cases = self._finish_all(self._collect(content))
         content.unknown_values = [
             UnknownValue(
                 field=name,
@@ -319,9 +336,22 @@ class _Reader:
         ]
         return content
 
-    def _collect(self, content: FileContent) -> list[_Draft]:
-        """Which rows make up which case."""
-        drafts: list[_Draft] = []
+    def _finish_all(self, drafts: Iterable[_Draft]) -> list[FileCase]:
+        """One by one, so that the cells of all cases are never in memory together."""
+        cases: list[FileCase] = []
+        for draft in drafts:
+            case = self._finish(draft)
+            if self.total_steps <= MAX_TOTAL_STEPS:
+                cases.append(case)
+            else:  # The rest is only counted, for the message.
+                cases.clear()
+        _check_steps(self.total_steps)
+        return cases
+
+    def _collect(self, content: FileContent) -> Iterator[_Draft]:
+        """Which rows make up which case. Each comes when its last row was read."""
+        last: _Draft | None = None
+        count = 0
         for row, cells, has_more in self.table.rows():
             if not has_more and not any(cells):
                 content.skipped_rows += 1
@@ -335,14 +365,15 @@ class _Reader:
                 else:
                     content.skipped_rows += 1
                 continue
-            last = drafts[-1] if drafts else None
             if last and not self.is_qase and self._belongs(last, key, title):
                 draft = last
                 self._compare(draft, row, cells)
             else:
-                draft = _Draft(FileCase(row=row), cells)
-                drafts.append(draft)
-                if len(drafts) > MAX_CASES:
+                if last:
+                    yield last
+                last = draft = _Draft(FileCase(row=row), cells)
+                count += 1
+                if count > MAX_CASES:
                     raise _too_many()
                 if not key and not title:
                     draft.case.add_error("This step has no test case above it.")
@@ -361,7 +392,8 @@ class _Reader:
                 and (text := cell.strip())
                 and text not in self.ignored[place]
             )
-        return drafts
+        if last:
+            yield last
 
     def _belongs(self, last: _Draft, key: str, title: str) -> bool:
         if not key:
@@ -416,6 +448,9 @@ class _Reader:
             except StepsProblem as exc:
                 case.add_error(str(exc))
                 steps = []
+            self.total_steps += _steps_that_count(steps)
+            if self.total_steps > MAX_TOTAL_STEPS:
+                return case
             fields["steps"] = [step._asdict() for _, step in steps]
             rows = [row for row, _ in steps]
             if case.step_count <= MAX_STEPS:
@@ -638,6 +673,13 @@ def read_json(content: str) -> FileContent:
         raise _not_readable("JSON", "Another version of the TMS made it.")
     if len(data["cases"]) > MAX_CASES:
         raise _too_many()
+    _check_steps(
+        sum(
+            _steps_that_count(fields["steps"])
+            for fields in data["cases"]
+            if isinstance(fields, dict) and isinstance(fields.get("steps"), list)
+        )
+    )
     cases = []
     for number, fields in enumerate(data["cases"], 1):
         case = FileCase(row=number)

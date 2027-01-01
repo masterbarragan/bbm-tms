@@ -2,6 +2,7 @@
 
 import csv
 import json
+import random
 import re
 import time
 import tracemalloc
@@ -36,7 +37,7 @@ from tms.features.case_transfer.models import ImportJob
 from tms.features.case_transfer.reading import FileContent
 from tms.features.case_transfer.routes import who_may_import
 from tms.features.case_transfer.schemas import ImportFile
-from tms.features.case_transfer.service import _OpenFile
+from tms.features.case_transfer.service import _as_csv, _OpenFile
 from tms.features.cases.models import TestCase as CaseRow
 from tms.features.cases.models import TestCaseVersion as VersionRow
 from tms.features.tags.schemas import TagName
@@ -956,11 +957,70 @@ def test_short_rows_under_a_wide_header_are_quick(monkeypatch: pytest.MonkeyPatc
         open_file("title\na\nb\nc\n")
 
 
-def test_as_many_cases_and_steps_as_possible_are_accepted() -> None:
-    content = "title,action\n" + ("t,a\n" + ",b\n" * 99) * 5000
-    found = open_file(content)
+def steps_file(layout: str, per_case: list[int]) -> tuple[str, str]:
+    """A file with a case for each number, and that many steps in it."""
+    numbers = [range(1, count + 1) for count in per_case]
+    if layout == "rows":
+        cases = ("t,a\n" + ",b\n" * (len(steps) - 1) for steps in numbers)
+        return "title,action\n" + "".join(cases), "cases.csv"
+    if layout == "cells":
+        lists = ("\n".join(f"{number}. a" for number in steps) for steps in numbers)
+        return "title,action\n" + "".join(f't,"{steps}"\n' for steps in lists), "cases.csv"
+    if layout == "qase":
+        lists = ("\n".join(f'{number}. ""a""' for number in steps) for steps in numbers)
+        rows = (f'{key},t,"{steps}",,\n' for key, steps in enumerate(lists, 1))
+        header = "v2.id,title,steps_actions,steps_data,steps_result\n"
+        return header + "".join(rows), "SHOP-2027-01-01.csv"
+    made = [{"title": "t", "steps": [{"action": "a"} for _ in steps]} for steps in numbers]
+    return json.dumps({"format": "bbm-tms-cases", "version": 1, "cases": made}), "cases.json"
+
+
+LAYOUTS = ["rows", "cells", "qase", "json"]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_50000_steps_are_accepted_and_one_more_is_not(layout: str) -> None:
+    found = open_file(*steps_file(layout, [10] * 5000))
     assert len(found.cases) == 5000
-    assert all(case.data and len(case.data.steps) == 100 for case in found.cases)
+    assert all(case.data and len(case.data.steps) == 10 for case in found.cases)
+    with pytest.raises(Invalid, match="has 50,001 steps, and the limit is 50,000") as caught:
+        open_file(*steps_file(layout, [100] * 499 + [99, 2]))
+    assert caught.value.field == "content"
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_a_case_with_too_many_steps_gets_none_and_does_not_count(layout: str) -> None:
+    found = open_file(*steps_file(layout, [100] * 500 + [101]))
+    assert [case.errors[0].message for case in found.cases if case.errors] == [
+        "Steps: At most 100 steps are possible."
+    ]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_far_too_many_steps_do_not_take_all_memory(layout: str) -> None:
+    """Half a million of them took more than 600 MB in the server, of the 512 that it has."""
+    content, name = steps_file(layout, [100] * 2000)
+    tracemalloc.start()
+    try:
+        with pytest.raises(Invalid, match="has 200,000 steps"):
+            open_file(content, name)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 60 * MB
+
+
+def test_too_many_steps_are_refused_by_preview_and_import(big: Shop) -> None:
+    content, _ = steps_file("rows", [100] * 501)
+    message = "The file has 50,100 steps, and the limit is 50,000. Split it into smaller files."
+    error = preview(big, content, status=422)["error"]
+    assert (error["code"], error["message"]) == ("validation_error", message)
+    body = file_of(content, {"columns": {"title": "title", "action": "action"}})
+    answer = send(big, body | {"preview_hash": "x"}, str(uuid4()))
+    assert (answer.status_code, answer.json()["error"]["message"]) == (422, message)
+    # Without the column for the steps, no case gets any.
+    shown = preview(big, content, {"columns": {"title": "title"}})
+    assert shown["counts"]["new"] == 501
 
 
 def test_ac10_at_most_5000_cases(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1157,11 +1217,28 @@ NASTY = [
     "1. looks like a list\n2. but is one step",
     "None",
     "back\\slash \\/",
+    # A program that separates with the other sign starts a cell inside of these.
+    "Result;=SUM(40+2)",
+    "It works;=1+1",
+    "x;=1+1;",
+    "a,=1+1",
+    "x;'=1+1,''=1+1",
+    'x;"=1+1";y',
+    'x, "\'=1+1",y',
+    "x;\t=1+1;y",
+    "x;\n=1+1\n;y",
+    "x; +1+1, -1-1;@SUM(1)",
+    "- a list\n- of things\n\n  - with more",
 ]
+FORMATS = ["csv", "csv&separator=semicolon", "json"]
 
 
-@pytest.mark.parametrize("kind", ["csv", "json"])
-def test_ac13_any_text_comes_back_as_it_was(shop: Shop, kind: str) -> None:
+def kind_of(query: str) -> str:
+    return query.partition("&")[0]
+
+
+@pytest.mark.parametrize("query", FORMATS)
+def test_ac13_any_text_comes_back_as_it_was(shop: Shop, query: str) -> None:
     for number, nasty in enumerate(NASTY, 1):
         shop.create(
             title=nasty,
@@ -1169,15 +1246,15 @@ def test_ac13_any_text_comes_back_as_it_was(shop: Shop, kind: str) -> None:
             steps=[step(nasty, nasty, nasty)] * (number % 3),
             tags=[tag] if (tag := nasty.replace(",", "")[:40]).strip() else [],
         )
-    content = export(shop, f"format={kind}")
-    shown = preview(shop, content, name=f"cases.{kind}")
+    content = export(shop, f"format={query}")
+    shown = preview(shop, content, name=f"cases.{kind_of(query)}")
     assert shown["layout"] == "tms"
     assert shown["counts"] == {"new": 0, "changed": 0, "unchanged": len(NASTY), "error": 0}
     assert (shown["unused_columns"], shown["skipped_rows"], shown["warnings"]) == ([], 0, [])
 
 
-@pytest.mark.parametrize("kind", ["csv", "json"])
-def test_ac13_the_sample_projects_come_back_unchanged(world: World, kind: str) -> None:
+@pytest.mark.parametrize("query", FORMATS)
+def test_ac13_the_sample_projects_come_back_unchanged(world: World, query: str) -> None:
     root = UserCreate(email="root@example.com", name="Root", password="correct horse battery")
     with world.database.transaction() as session:
         sample_data.seed(session, root)
@@ -1190,8 +1267,8 @@ def test_ac13_the_sample_projects_come_back_unchanged(world: World, kind: str) -
     headers = world.login("root")
     for project, slug in projects:
         url = f"/api/v1/projects/{project}/test-cases"
-        content = world.client.get(f"{url}/export?format={kind}", headers=headers).text
-        body = file_of(content, name=f"{slug}.{kind}")
+        content = world.client.get(f"{url}/export?format={query}", headers=headers).text
+        body = file_of(content, name=f"{slug}.{kind_of(query)}")
         shown = world.client.post(f"{url}/import/preview", json=body, headers=headers).json()
         total = world.client.get(url, headers=headers).json()["total"]
         assert shown["counts"] == {"new": 0, "changed": 0, "unchanged": total, "error": 0}
@@ -1232,11 +1309,170 @@ def test_ac14_a_spreadsheet_runs_nothing(shop: Shop) -> None:
     [row] = rows_of(export(shop))
     assert row["title"] == f"'{formula}"
     cells = [row[name] for name in ("preconditions", "action", "expected", "data", "tags")]
-    assert cells == ["'+1", "'-1", "'@x", "'\t=1", "'=a"]
+    assert cells == ["'+1", "'-1", "'@x", "'\t'=1", "'=a"]
     assert all(cell[:1] not in tuple("=+-@\t\r\n") for cell in row.values() if cell)
     # Only files that the TMS made lose the sign again.
     assert preview(shop, "title\n'=1+1\n")["cases"][0]["title"] == "'=1+1"
-    assert layouts.with_guard("\r=1") == "'\r=1"
+
+
+def open_in_spreadsheet(content: str, separator: str) -> list[list[str]]:
+    """What a spreadsheet program that separates with this sign makes of a file.
+
+    Quotes only count at the start of a cell, where they keep separators and line breaks
+    inside. Anywhere else they are ordinary signs, also after the closing one.
+    """
+    rows, cell, place, text = [[""]], "", 0, content.removeprefix("\ufeff")
+    while place < len(text):
+        sign = text[place]
+        if sign == '"' and not cell and (place == 0 or text[place - 1] in separator + "\r\n"):
+            place += 1
+            while place < len(text):
+                if text[place] == '"':
+                    if text[place + 1 : place + 2] != '"':
+                        break
+                    place += 1
+                cell += text[place]
+                place += 1
+        elif sign == separator or sign in "\r\n":
+            if sign == "\r" and text[place + 1 : place + 2] == "\n":
+                place += 1
+            rows[-1][-1], cell = cell, ""
+            if sign == separator:
+                rows[-1].append("")
+            else:
+                rows.append([""])
+        else:
+            cell += sign
+        place += 1
+    rows[-1][-1] = cell
+    return [row for row in rows if row != [""]]
+
+
+def may_run(cell: str) -> bool:
+    """Stricter than needed: also if the sign only comes after spaces or quotes.
+
+    A closing quote after a line break can look like an opening one. Its cell then starts with
+    the end of the row, which the file has itself, and the key of the next case, if there is
+    one. That is safe.
+    """
+    if re.match(r"\r\n(?:[A-Z]|\Z)", cell):
+        return False
+    return cell[:1] in ("\t", "\r") or cell.lstrip('" \t\xa0\r\n')[:1] in tuple("=+-@")
+
+
+SIGNS = {"comma": ",", "semicolon": ";"}
+
+
+def test_the_strict_reader_finds_what_ran_in_excel() -> None:
+    """Seen in Excel 16 with `;` on 2027-01-01, in an export without these guards."""
+    content = "key,title\r\nLOG-1,Result;=SUM(40+2)\r\n"
+    assert open_in_spreadsheet(content, ";") == [["key,title"], ["LOG-1,Result", "=SUM(40+2)"]]
+    assert open_in_spreadsheet(content, ",")[1] == ["LOG-1", "Result;=SUM(40+2)"]
+    assert may_run("=SUM(40+2)") and not may_run("'=SUM(40+2)")
+    quoted = 'a;"b;""c""\nd";e"f;g"'
+    assert open_in_spreadsheet(quoted, ";") == [["a", 'b;"c"\nd', 'e"f', 'g"']]
+
+
+@pytest.mark.parametrize("separator", SIGNS)
+def test_ac14_an_export_opens_in_columns_and_runs_nothing(shop: Shop, separator: str) -> None:
+    nasty = [text for text in NASTY if text.strip()]
+    for entry in nasty:
+        shop.create(title=entry, preconditions=entry, steps=[step(entry, entry, entry)] * 2)
+    shop.create(title="Tags", tags=["=a", "@b", "x;=1+1"])
+    content = export(shop, f"format=csv&separator={separator}")
+    assert content.startswith("\ufeffkey" + SIGNS[separator])
+    rows = open_in_spreadsheet(content, SIGNS[separator])
+    assert {len(row) for row in rows} == {11}
+    assert len(rows) == 1 + 2 * len(nasty) + 1
+    cells = {cell for row in rows for cell in row}
+    assert {"contraseña 🎉", "two\nlines", "x;'=1+1;", "a,'=1+1"} <= cells
+    for sign in SIGNS.values():
+        assert not [c for row in open_in_spreadsheet(content, sign) for c in row if may_run(c)]
+
+
+def test_ac13_and_ac14_hold_for_any_text() -> None:
+    """Every text comes back exactly, and no program runs a part of it."""
+    dice = random.Random(6)
+    signs = [*",;\"'=+-@\t\n ", "a", "\xa0", "1"]
+    texts = ["".join(dice.choices(signs, k=dice.randint(1, 9))) for _ in range(20_000)]
+    assert [layouts.without_guard(layouts.with_guard(text)) for text in texts] == texts
+    cases = [
+        {name: "" for name in ("title", "preconditions", "priority", "kind", "status")}
+        | {"key": "A-1", "title": a, "preconditions": b, "tags": [c], "steps": [step(d, e, f)]}
+        for a, b, c, d, e, f in zip(*[iter(texts)] * 6, strict=False)
+    ]
+    for separator, own in SIGNS.items():
+        content = _as_csv(cases, separator)  # type: ignore[arg-type]
+        rows = open_in_spreadsheet(content, own)[1:]
+        assert {len(row) for row in rows} == {11}
+        cells = [[layouts.without_guard(row[place]) for place in (1, 2, 8)] for row in rows]
+        assert cells == [
+            [case["title"], case["preconditions"], case["steps"][0]["action"]]  # type: ignore[index]
+            for case in cases
+        ]
+        for sign in (*SIGNS.values(), "\t"):
+            # One file for each case, because a quote can swallow the rows below it.
+            for case in cases:
+                alone = open_in_spreadsheet(_as_csv([case], separator), sign)  # type: ignore[arg-type]
+                assert not [cell for row in alone for cell in row if may_run(cell)], case
+            together = open_in_spreadsheet(content, sign)
+            assert not [cell for row in together for cell in row if may_run(cell)]
+
+
+def test_guards_are_quick_for_a_cell_of_5_mb() -> None:
+    started = time.monotonic()
+    for part in ("\n", ";", " ", '"', "'", ";'=", "\t"):
+        long = part * (5 * MB // len(part))
+        assert layouts.without_guard(layouts.with_guard(long)) == long
+    assert time.monotonic() - started < 20
+
+
+@pytest.mark.parametrize("separator", SIGNS)
+def test_a_filled_in_sample_file_keeps_every_sign(shop: Shop, separator: str) -> None:
+    """Its headers start with a capital, so it is no export and has no `'` to remove."""
+    names = [
+        "Key",
+        "Title",
+        "Preconditions",
+        "Priority",
+        "Kind",
+        "Status",
+        "Tags",
+        "Step",
+        "Action",
+        "Data",
+        "Expected",
+    ]
+    texts = ["Try '+', '-', '=' and '@'", "'-5'; '+5'", "'=1+1"]
+    file = StringIO(newline="")
+    writer = csv.writer(file, delimiter=SIGNS[separator])
+    writer.writerow(names)
+    writer.writerow(["A-1", "Signs", "", "high", "manual", "active", "a, b", "1", *texts])
+    shown = preview(shop, file.getvalue())
+    assert shown["layout"] == "other"
+    assert shown["mapping"]["columns"] == {name: name.lower() for name in names}
+    apply(shop, file.getvalue())
+    [made] = shop.call("leo", "GET", "/A-1")["steps"]
+    assert [made["action"], made["data"], made["expected"]] == texts
+
+
+@pytest.mark.parametrize("separator", SIGNS)
+def test_an_export_that_was_edited_and_saved_changes_only_that(shop: Shop, separator: str) -> None:
+    """A program saves with its own sign, and quotes only what needs it."""
+    for entry in NASTY:
+        if entry.strip():
+            shop.create(title=entry, preconditions=entry, steps=[step(entry, entry)] * 2)
+    shop.create(title="Reset the password", preconditions="a\n- contraseña; ok")
+    rows = open_in_spreadsheet(export(shop, f"format=csv&separator={separator}"), SIGNS[separator])
+    [row] = [row for row in rows if row[1] == "Reset the password"]
+    row[1] = "Reset the forgotten password"
+    file = StringIO(newline="")
+    csv.writer(file, delimiter=SIGNS[separator]).writerows(rows)
+    shown = preview(shop, file.getvalue())  # In Windows-1252 there is no mark in front.
+    assert shown["counts"]["changed"] == 1
+    assert shown["counts"]["new"] == shown["counts"]["error"] == 0
+    [changed] = [case for case in shown["cases"] if case["outcome"] == "changed"]
+    assert (changed["key"], changed["changes"]) == (row[0], ["title"])
 
 
 # AC15

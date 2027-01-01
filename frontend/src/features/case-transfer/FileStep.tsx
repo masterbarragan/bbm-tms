@@ -1,8 +1,9 @@
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { FormError } from "../../components/states";
 import { ApiError } from "../../lib/api";
 import { SendingHint } from "./SendingHint";
 import { useBusy } from "../../lib/useBusy";
+import { SeparatorField, usualSeparator } from "./SeparatorField";
 import { FileProblem, saveSample } from "./files";
 
 export function FileStep(props: {
@@ -17,6 +18,7 @@ export function FileStep(props: {
   const id = useId();
   const last = useRef<File>(null);
   const run = useBusy();
+  const [separator, setSeparator] = useState(usualSeparator);
   const choose = (file: File) => {
     last.current = file;
     run(() => onChoose(file));
@@ -25,14 +27,20 @@ export function FileStep(props: {
     <div className="wizard-step">
       <p>
         A CSV file from a spreadsheet, Zephyr, Qase or another tool, or a CSV or JSON file that was
-        exported here. It can have up to 5 MB and 5,000 test cases. Save an Excel file as CSV first.
+        exported here. It can have up to 5 MB, 5,000 test cases and 50,000 steps. Save an Excel file as CSV
+        first.
       </p>
       <p>
         Both ways to write steps work: one row for each step, or all steps numbered in one cell.
         Nothing changes before you have seen a preview.
       </p>
+      <SeparatorField
+        value={separator}
+        onChange={setSeparator}
+        purpose="Only for the sample file. Your own file can have either."
+      />
       <div>
-        <button type="button" className="button subtle" onClick={saveSample}>
+        <button type="button" className="button subtle" onClick={() => saveSample(separator)}>
           Download a sample file
         </button>
       </div>

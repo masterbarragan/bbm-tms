@@ -5,7 +5,8 @@ import { expect, test, vi } from "vitest";
 import { expireSession, startSession, type User } from "../../lib/session";
 import { apiError, expectAccessible, fakeApi, openApp } from "../../test/app";
 import type { Preview } from "./api";
-import { decode, saveSample } from "./files";
+import { usualSeparator } from "./SeparatorField";
+import { decode } from "./files";
 
 const LEO: User = { id: 2, email: "leo@example.com", name: "Leo", is_superadmin: false };
 const CASES = "/api/v1/projects/1/test-cases";
@@ -117,7 +118,7 @@ test("a lead goes from the file to the result", async () => {
   const { user, container, router } = openApp("/p/web/cases", LEO);
   await user.click(await screen.findByRole("link", { name: "Import" }));
   await heading("Choose a file");
-  expect(screen.getByText(/up to 5 MB and 5,000 test cases/)).toBeVisible();
+  expect(screen.getByText(/up to 5 MB, 5,000 test cases and 50,000 steps/)).toBeVisible();
   await expectAccessible(container);
 
   await choose(user);
@@ -867,7 +868,7 @@ test("the export has the filters of the list, and can be tried again", async () 
   const saved = recordDownloads();
   const list = `GET ${CASES}/search?archived=false&limit=50&q=pay&tags=smoke&sort=title`;
   const exportUrl = (format: string) =>
-    `GET ${CASES}/export?archived=false&format=${format}&q=pay&tags=smoke&sort=title`;
+    `GET ${CASES}/export?archived=false&format=${format}${format === "csv" ? "&separator=comma" : ""}&q=pay&tags=smoke&sort=title`;
   const { handlers } = fakeApi({
     ...api("viewer"),
     [list]: { body: { ...EMPTY_LIST, total: 12 } },
@@ -917,11 +918,80 @@ test("accents are right in every encoding", () => {
   expect(decode(new Uint8Array([...windows, 0x80]).buffer)).toBe(`${text} €`);
 });
 
-test("the sample file can be downloaded", async () => {
+const SEPARATOR = "Your spreadsheet program separates columns with";
+
+test.each([
+  ["en-US", "comma"],
+  ["es-MX", "comma"],
+  ["es-CO", "semicolon"],
+  ["de-DE", "semicolon"],
+  ["fr", "semicolon"],
+])("a browser in %s suggests the %s", (language, separator) => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue(language);
+  expect(usualSeparator()).toBe(separator);
+});
+
+test("the export asks for the separator of the language, or the one that was chosen", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("es-CO");
   const saved = recordDownloads();
-  saveSample();
-  expect(saved[0]?.name).toBe("sample-test-cases.csv");
-  expect(await saved[0]?.content.text()).toContain("key,title,preconditions,priority");
+  const url = (separator: string) =>
+    `GET ${CASES}/export?archived=false&format=csv&separator=${separator}`;
+  const { calls } = fakeApi({
+    ...api("viewer"),
+    [`GET ${CASES}/search?archived=false&limit=50`]: { body: { ...EMPTY_LIST, total: 2 } },
+    [url("semicolon")]: { body: "key;title" },
+    [url("comma")]: { body: "key,title" },
+  });
+  const { user, container } = openApp("/p/web/cases", LEO);
+  await user.click(await screen.findByRole("button", { name: "Export" }));
+  expect(screen.getByLabelText(SEPARATOR)).toHaveValue("semicolon");
+  await user.click(button("Download CSV"));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  await user.selectOptions(screen.getByLabelText(SEPARATOR), "comma");
+  await user.click(button("Download CSV"));
+  await waitFor(() => expect(saved).toHaveLength(2));
+  expect([sent(calls, url("semicolon")), sent(calls, url("comma"))].map((c) => c.length)).toEqual([1, 1]);
+  await expectAccessible(container);
+});
+
+test("the sample file has the separator of the language, or the one that was chosen", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("es-CO");
+  const saved = recordDownloads();
+  fakeApi(api());
+  const { user } = openApp("/p/web/cases/import", LEO);
+  expect(await screen.findByLabelText(SEPARATOR)).toHaveValue("semicolon");
+  expect(screen.getByLabelText(SEPARATOR)).toHaveAccessibleDescription(/Only for the sample file/);
+  await user.click(button("Download a sample file"));
+  await user.selectOptions(screen.getByLabelText(SEPARATOR), "comma");
+  await user.click(button("Download a sample file"));
+  expect(saved.map(({ name }) => name)).toEqual(Array(2).fill("sample-test-cases.csv"));
+  const [semicolons = [], commas = []] = await Promise.all(
+    saved.map(async ({ content }) => {
+      expect([...new Uint8Array(await content.arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+      return (await content.text()).trim().split("\n");
+    }),
+  );
+  expect(semicolons[0]).toBe("Key;Title;Preconditions;Priority;Kind;Status;Tags;Step;Action;Data;Expected");
+  expect(commas[0]).toBe("Key,Title,Preconditions,Priority,Kind,Status,Tags,Step,Action,Data,Expected");
+  for (const [lines, sign] of [[semicolons, ";"], [commas, ","]] as const) {
+    expect(lines).toHaveLength(5);
+    for (const line of lines) expect(line.replace(/"[^"]*"/g, "").split(sign)).toHaveLength(11);
+    expect(lines[1]).toContain(`${sign}"checkout, smoke"${sign}`);
+  }
+});
+
+test("too many steps say so on the page with the columns, and the choices stay", async () => {
+  const message =
+    "The file has 60,000 steps, and the limit is 50,000. Split it into smaller files.";
+  const { handlers } = fakeApi({ ...api(), [PREVIEW]: { body: PLAN } });
+  const { user } = openApp("/p/web/cases/import", LEO);
+  await choose(user);
+  await heading("Columns and values");
+  handlers[PREVIEW] = apiError(422, message, [{ field: "content", message }]);
+  await user.selectOptions(screen.getByLabelText("Owner"), "action");
+  await user.click(button("Preview"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByLabelText("Owner")).toHaveValue("action");
 });
 
 test("choosing nothing in the file dialog changes nothing", async () => {

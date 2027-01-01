@@ -8,6 +8,7 @@ import { useProject } from "../../lib/projects";
 import { useBusy } from "../../lib/useBusy";
 import { casesUrl } from "../cases/api";
 import { countChosen, searchQuery, type Filters } from "../cases/filters";
+import { SeparatorField, usualSeparator } from "./SeparatorField";
 import { saveFile } from "./files";
 
 interface Props {
@@ -35,9 +36,10 @@ type Format = keyof typeof FORMATS;
 function ExportDialog({ filters, total, onClose }: Props & { onClose: () => void }) {
   const project = useProject();
   const run = useBusy();
+  const [separator, setSeparator] = useState(usualSeparator);
   const save = useMutation({
     mutationFn: async (format: Format) => {
-      const query = searchQuery(filters, { format });
+      const query = searchQuery(filters, format === "csv" ? { format, separator } : { format });
       const file = await requestFile(`${casesUrl(project)}/export?${query.toString()}`);
       saveFile(`${project.slug}-test-cases.${format}`, file);
     },
@@ -58,6 +60,7 @@ function ExportDialog({ filters, total, onClose }: Props & { onClose: () => void
             CSV opens in a spreadsheet. Both can be imported again. Older versions and reviews are
             not in the file.
           </p>
+          <SeparatorField value={separator} onChange={setSeparator} purpose="Only for CSV files." />
           <div role="status">
             {save.isPending && <p>Preparing the export</p>}
             {save.isSuccess && <p>The file was downloaded.</p>}

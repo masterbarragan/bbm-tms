@@ -41,6 +41,7 @@ from tms.features.case_transfer.schemas import (
     Layout,
     Mapping,
     Preview,
+    Separator,
     SkippedCase,
 )
 from tms.features.cases.models import TestCase, TestCaseVersion
@@ -310,15 +311,15 @@ def export_cases(
             }
             for key, title, preconditions, priority, kind, status, tags, steps in rows
         )
-        text = _as_csv(cases) if filters.format == "csv" else _as_json(cases)
+        text = _as_csv(cases, filters.separator) if filters.format == "csv" else _as_json(cases)
     return f"{project.slug}-test-cases.{filters.format}", text
 
 
-def _as_csv(cases: Iterable[dict[str, Any]]) -> str:
+def _as_csv(cases: Iterable[dict[str, Any]], separator: Separator) -> str:
     """One row for each step. The fields of the case are only in its first row."""
     file = StringIO(newline="")
     file.write("\ufeff")  # Otherwise Excel takes it for another encoding.
-    writer = csv.writer(file)
+    writer = csv.writer(file, delimiter=layouts.SEPARATORS[separator])
     writer.writerow(layouts.TMS_COLUMNS)
     for case in cases:
         fields = [case[name] for name in ("title", "preconditions", "priority", "kind", "status")]

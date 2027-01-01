@@ -8,7 +8,7 @@ from collections.abc import Collection, Sequence
 from collections.abc import Mapping as MappingType
 from typing import NamedTuple
 
-from tms.features.case_transfer.schemas import Layout, Mapping, Target, Values
+from tms.features.case_transfer.schemas import Layout, Mapping, Separator, Target, Values
 from tms.features.tags.schemas import MAX_NAME, clean_tag
 
 TMS_COLUMNS: tuple[Target, ...] = (
@@ -25,6 +25,8 @@ TMS_COLUMNS: tuple[Target, ...] = (
     "expected",
 )
 """The header of an export. Exactly these columns mean that the TMS made the file."""
+SEPARATORS: dict[Separator, str] = {"comma": ",", "semicolon": ";"}
+"""A spreadsheet program shows columns only if the file has the sign of the computer's region."""
 
 
 def find_layout(headers: Sequence[str]) -> Layout:
@@ -35,22 +37,33 @@ def find_layout(headers: Sequence[str]) -> Layout:
     return "other"
 
 
-# A spreadsheet program runs a cell that starts with one of these signs. Text in the TMS never
-# has a carriage return, because it is stored as a line feed.
-_RISKY = re.compile(r"'*[=+\-@\t\r\n]")
+# A spreadsheet program may run a cell that starts with one of `=+-@`, a tab or a carriage
+# return. One that separates with another sign than the file starts a new cell after every `,`,
+# `;` or tab in a text, and a new row after every line break, because it only minds quotes at the
+# start of a cell. So each of these places in a text counts as the start of a cell.
+_START = r"(?:\A|(?<=[,;\t\r\n]))"
+# What may come before the sign: spaces, and quotes that the program takes away. Another `'` is
+# the text's own.
+_BEFORE = r"[ \f\v\x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\"']*+"
+_RISKY = rf"(?={_BEFORE}[=+\-@\t\r])"
+# A line break in front of the whole cell counts too. In the middle it would be every empty line.
+_BREAK = r"(?='*\n)"
+_UNGUARDED = re.compile(rf"{_START}{_RISKY}|\A{_BREAK}")
+_GUARDED = re.compile(rf"{_START}'{_RISKY}|\A'{_BREAK}")
 
 
 def with_guard(cell: str) -> str:
-    """A `'` in front keeps a spreadsheet program from running the cell.
+    """A `'` keeps a spreadsheet program from running any part of the text.
 
-    Text that has such a `'` itself gets another one. Otherwise reading the file again could
-    not tell the two apart.
+    Every risky place gets one, also if the text has such a `'` itself. Otherwise reading the
+    file again could not tell the two apart. A place stays risky in this sense with the `'`, so
+    `without_guard` finds the same places and takes exactly one from each.
     """
-    return f"'{cell}" if _RISKY.match(cell) else cell
+    return _UNGUARDED.sub("'", cell)
 
 
 def without_guard(cell: str) -> str:
-    return cell[1:] if cell.startswith("'") and _RISKY.match(cell) else cell
+    return _GUARDED.sub("", cell)
 
 
 # Steps
