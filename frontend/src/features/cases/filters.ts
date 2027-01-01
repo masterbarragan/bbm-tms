@@ -64,8 +64,9 @@ export function writeFilters(filters: Filters): string {
 export const countChosen = ({ tags, priority, kind, status }: Filters) =>
   tags.length + priority.length + kind.length + status.length;
 
-export function searchUrl(project: Project, filters: Filters, limit: number, cursor?: string | null) {
-  const query = new URLSearchParams({ archived: String(filters.archived), limit: String(limit) });
+/** What the server needs to know to find the same cases. */
+export function searchQuery(filters: Filters, more: Record<string, string>) {
+  const query = new URLSearchParams({ archived: String(filters.archived), ...more });
   if (filters.q) query.set("q", filters.q);
   for (const tag of filters.tags) query.append("tags", tag);
   if (filters.match === "any") query.set("tag_match", "any");
@@ -73,6 +74,11 @@ export function searchUrl(project: Project, filters: Filters, limit: number, cur
     for (const value of filters[name]) query.append(name, value);
   }
   if (filters.sort) query.set("sort", filters.sort);
+  return query;
+}
+
+export function searchUrl(project: Project, filters: Filters, limit: number, cursor?: string | null) {
+  const query = searchQuery(filters, { limit: String(limit) });
   if (cursor) query.set("cursor", cursor);
   return `${casesUrl(project)}/search?${query.toString()}`;
 }

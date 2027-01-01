@@ -185,3 +185,7 @@ The user, on 2026-12-31:
 5. Description and postconditions are joined with the preconditions, each part under its own heading.
 6. Qase suites become tags with their path, with a tick to turn it off.
 7. Severity, type, behavior and layer are not imported unless chosen in the wizard, where each can become a tag.
+
+On 2027-01-01, during the build:
+
+8. Suite paths that cannot be a tag are shortened instead of being an error. The end of the path is kept, such as `suite: …/saved card`, and commas are replaced. The preview shows each change, and two different suites never get the same tag.

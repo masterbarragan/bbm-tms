@@ -186,15 +186,33 @@ def write_tags(
     ids: dict[str, int] = {
         name: tag_id
         for name, tag_id in session.execute(
-            select(Tag.name, Tag.id).where(Tag.project_id == project_id, Tag.name.in_(names))
+            select(Tag.name, Tag.id).where(
+                Tag.project_id == project_id, Tag.name == any_(cast(list(names), ARRAY(Text)))
+            )
         )
     }
-    if new := [Tag(project_id=project_id, name=name) for name in sorted(names - ids.keys())]:
-        session.add_all(new)
-        session.flush()
-        for tag in new:
-            ids[tag.name] = tag.id
-            _record(session, principal, tag, "tag.create")
+    # An import can bring thousands, so any number of them is one statement.
+    if new := sorted(names - ids.keys()):
+        rows = func.unnest(cast(new, ARRAY(Text))).table_valued("name", with_ordinality="place")
+        rows = rows.render_derived(name="new")
+        added_names = select(cast(project_id, BigInteger), rows.c.name).order_by(rows.c.place)
+        made = {
+            tag_id: name
+            for tag_id, name in session.execute(
+                insert(Tag)
+                .from_select(["project_id", "name"], added_names)
+                .returning(Tag.id, Tag.name)
+            )
+        }
+        ids |= {name: tag_id for tag_id, name in made.items()}
+        audit.record_many(
+            session,
+            actor_ref=principal.actor_ref,
+            project_id=project_id,
+            action="tag.create",
+            entity_type="tag",
+            changes={tag_id: {"name": name} for tag_id, name in made.items()},
+        )
 
     if gone := _pairs(removed, ids):
         session.execute(
@@ -205,8 +223,8 @@ def write_tags(
         )
     if come := _pairs(added, ids):
         columns = ["test_case_id", "tag_id", "project_id"]
-        rows = _as_rows(come).add_columns(cast(project_id, BigInteger))
-        session.execute(insert(TestCaseTag).from_select(columns, rows))
+        links = _as_rows(come).add_columns(cast(project_id, BigInteger))
+        session.execute(insert(TestCaseTag).from_select(columns, links))
 
 
 def _pairs(names: Mapping[int, set[str]], ids: Mapping[str, int]) -> list[tuple[int, int]]:

@@ -369,6 +369,21 @@ CASES: dict[str, list[SampleCase]] = {
                 ),
             ),
         ),
+        # For the export: a spreadsheet must not run this, and an import must not change it.
+        SampleCase(
+            CaseCreate(
+                title="=1+1 in the order notes stays text",
+                tags=["orders"],
+                preconditions='A customer called "José Ñuñez" is signed in.\nThe cart is full.',
+                steps=[
+                    _step("Type the text into the notes", "Nothing is calculated", "=1+1"),
+                    _step("Add a line that starts with a sign", "Both are shown", "'=1+1"),
+                    _step("Confirm the order", '- the text is there\n- it says "=1+1"'),
+                ],
+                status="active",
+            ),
+            author=LEO,
+        ),
     ],
     "mobile-app": [
         SampleCase(

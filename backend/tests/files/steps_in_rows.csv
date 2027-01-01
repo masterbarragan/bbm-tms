@@ -1,0 +1,7 @@
+Test Key;Name;Precondition;Priority;Area;Test Step;Test Data;Expected Result
+SHOP-T1;Pay by card;"A cart with
+two articles";High;Checkout;Open the cart;;The total is shown
+SHOP-T1;;;;;Choose the card;Visa;"The last ""four"" digits are shown"
+;;;;;Confirm;;The order opens
+SHOP-T2;Cambiar la contraseña;;Low;Account;Open the profile;;The profile opens
+;Look at the news;;;Home;Open the start page;;

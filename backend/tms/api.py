@@ -37,11 +37,15 @@ def get_principal(
     settings: SettingsDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Principal:
-    if credentials is None:
+    return find_principal(session, settings, credentials.credentials if credentials else "")
+
+
+def find_principal(session: Session, settings: Settings, token: str) -> Principal:
+    if not token:
         raise Unauthorized("Sign in first.")
-    if credentials.credentials.startswith(API_TOKEN_PREFIX):
-        return authenticate_token(session, credentials.credentials)
-    return authenticate_user(session, settings, credentials.credentials)
+    if token.startswith(API_TOKEN_PREFIX):
+        return authenticate_token(session, token)
+    return authenticate_user(session, settings, token)
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]

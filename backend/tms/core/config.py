@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     pages_hostname: str | None = None
     max_body_bytes: int = Field(default=1024 * 1024, ge=1024)
+    max_import_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
+    """For the text of an imported file. The request around it may have twice that."""
     backend_port: int = 8000
 
     @field_validator("database_url")

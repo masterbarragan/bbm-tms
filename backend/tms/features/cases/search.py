@@ -16,7 +16,7 @@ from tms.core.errors import Invalid
 from tms.core.paging import SortKey, comes_after, read_cursor, read_text, write_cursor
 from tms.core.words import plain_words
 from tms.features.cases.models import TestCase
-from tms.features.cases.schemas import PRIORITIES, CasePage, CaseSearch, Sort
+from tms.features.cases.schemas import PRIORITIES, CaseFilters, CasePage, CaseSearch, Sort
 from tms.features.cases.service import authors, summary
 from tms.features.tags.models import Tag, TestCaseTag
 from tms.features.tags.schemas import clean_tag
@@ -57,6 +57,18 @@ def search_cases(
     session: Session, principal: Principal, project_id: int, search: CaseSearch
 ) -> CasePage:
     open_project(session, principal, project_id)
+    conditions, keys, sort = find_cases(session, project_id, search)
+    fingerprint = _fingerprint(project_id, search, search.q.strip(), sort)
+    after = read_cursor(search.cursor, fingerprint, keys) if search.cursor is not None else None
+    page, last = _read_page(session, conditions, keys, after, search.limit)
+    cursor = write_cursor(fingerprint, last) if last else None
+    return page.model_copy(update={"next_cursor": cursor})
+
+
+def find_cases(
+    session: Session, project_id: int, search: CaseFilters
+) -> tuple[list[ColumnElement[bool]], Sequence[SortKey], Sort]:
+    """Which cases fit, and their order. An export uses it too, so it has the same cases."""
     text = search.q.strip()
     sort: Sort = search.sort or ("relevance" if text else "newest")
     if sort == "relevance" and not text:
@@ -78,12 +90,7 @@ def search_cases(
                 func.set_config("pg_trgm.word_similarity_threshold", str(SIMILAR_ENOUGH), true())
             )
         )
-    keys = relevance if sort == "relevance" else _SORTS[sort]
-    fingerprint = _fingerprint(project_id, search, text, sort)
-    after = read_cursor(search.cursor, fingerprint, keys) if search.cursor is not None else None
-    page, last = _read_page(session, conditions, keys, after, search.limit)
-    cursor = write_cursor(fingerprint, last) if last else None
-    return page.model_copy(update={"next_cursor": cursor})
+    return conditions, relevance if sort == "relevance" else _SORTS[sort], sort
 
 
 _SORTS: dict[Sort, list[SortKey]] = {
@@ -102,7 +109,7 @@ _SORTS: dict[Sort, list[SortKey]] = {
 }
 
 
-def _in_fields(search: CaseSearch) -> list[ColumnElement[bool]]:
+def _in_fields(search: CaseFilters) -> list[ColumnElement[bool]]:
     chosen: list[tuple[InstrumentedAttribute[str], Sequence[str]]] = [
         (TestCase.priority, search.priority),
         (TestCase.kind, search.kind),
@@ -111,7 +118,7 @@ def _in_fields(search: CaseSearch) -> list[ColumnElement[bool]]:
     return [column.in_(values) for column, values in chosen if values]
 
 
-def _with_tags(project_id: int, search: CaseSearch) -> list[ColumnElement[bool]]:
+def _with_tags(project_id: int, search: CaseFilters) -> list[ColumnElement[bool]]:
     names = {clean_tag(name) for name in search.tags}
     if not names:
         return []

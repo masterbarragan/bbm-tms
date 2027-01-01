@@ -1,0 +1,8 @@
+ID,Title,Preconditions,Labels,Steps,Expected Results
+SHOP-1,Pay by card,A full cart,"smoke, checkout","1. Open the cart
+2. Choose the card
+   that was saved
+3. Confirm","1. The total is shown
+3. The order opens"
+SHOP-2,Sign out,,,Select Sign out,The start page opens
+SHOP-3,Without steps,,,,
