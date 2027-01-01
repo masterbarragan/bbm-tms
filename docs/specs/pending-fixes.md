@@ -41,7 +41,7 @@ Small problems that acceptance tests found in finished features and that were le
 | F24 | S06 | After 50 unknown values, the import offers no more of them | Code review of S06 | open |
 | F25 | S06 | Some lists with numbers become one step, without a hint | Code review of S06 | open |
 | F26 | S06 | An export can be too big to import again, and nothing says so | Code review of S06 | open |
-| F27 | S05 | A test with two approvers at once sometimes fails | Checks of S06 | open |
+| F27 | S05 | A test with two approvers at once sometimes fails | Checks of S06 | done, 2027-01-01 |
 | F28 | S06 | The choice of commas or semicolons is forgotten | S06 run 04, P11 | open |
 | F29 | S06 | A row added by hand to an export can lose a `'`, without a word | S06 run 04, P12 | open |
 
