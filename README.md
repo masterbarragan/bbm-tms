@@ -4,7 +4,7 @@
 
 A test management system for manual and automated testing, meant to replace Zephyr or Qase and to run on free hosting plans.
 
-> **Early development.** You can write, tag, find and review test cases, but not import or run them yet. It is not ready for a public deployment.
+> **Early development.** You can write, import, tag, find and review test cases, but not run them yet. It is not ready for a public deployment.
 
 ## What works today
 
@@ -17,13 +17,15 @@ A test management system for manual and automated testing, meant to replace Zeph
 - **Search:** find a case by its key, by words from its title, preconditions or steps, or by a mistyped title. Accents do not matter. Filter by tags, priority, kind and status, sort the list, and share it as a link.
 - **Quick search:** `Ctrl+K` (`Cmd+K` on a Mac) finds and opens a case from any page of a project.
 - **Tags:** tag one case, or up to 500 at once. A QA lead or admin renames and deletes tags for the whole project.
+- **Import:** a QA lead or admin brings in test cases from a CSV file, such as an export from Qase or a spreadsheet, or from a file exported here. You choose which column is which, and a preview shows what will be new, changed or wrong before anything changes. A Qase export is recognised, and its suites become tags. A file can have up to 5 MB, 5,000 test cases and 50,000 steps. An import cannot be undone.
+- **Export:** everyone in a project can save the list, with its filters, as CSV or JSON, and it can be imported again. For CSV you choose commas or semicolons, whichever your spreadsheet program uses. Some texts in a CSV file get an extra `'`, so that a spreadsheet does not run them as formulas. The import removes it.
 - **Safe editing:** if two people edit the same case, nobody's work is overwritten without a warning. Unsaved text comes back when a session expires.
 - **Roles:** viewer, QA engineer, QA lead and admin, set per project.
 - **API tokens:** for pipelines and AI agents. Each one works in a single project, is shown once and can be revoked.
 - **Audit log:** every change is recorded with who made it.
 - **MCP server:** AI agents connect with a project token to search, read, create, update, tag and archive test cases, and to list the tags. They can also read the review queue, comment and ask for changes. They cannot delete or approve.
 
-Planned: import and export, suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
+Planned: suites and plans, test runs, evidence, a Python SDK with a pytest plugin, traceability and dashboards. See the [slice plan](docs/slices.md) for the order and status.
 
 ## Run it on your computer
 

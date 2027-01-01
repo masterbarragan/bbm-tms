@@ -246,6 +246,17 @@ BODIES: dict[tuple[str, str], dict[str, object]] = {
         "keys": ["TC-1"],
         "add": ["smoke"],
     },
+    ("post", "/api/v1/projects/{project_id}/test-cases/import/preview"): {
+        "file_name": "cases.csv",
+        "format": "csv",
+        "content": "title\nPay\n",
+    },
+    ("post", "/api/v1/projects/{project_id}/test-cases/import"): {
+        "file_name": "cases.csv",
+        "format": "csv",
+        "content": "title\nPay\n",
+        "preview_hash": "x",
+    },
     ("post", "/api/v1/projects/{project_id}/test-cases/{key}/submit-review"): {"version": 1},
     ("post", "/api/v1/projects/{project_id}/test-cases/{key}/reviews"): {
         "version": 1,
@@ -274,6 +285,7 @@ def test_every_project_route_turns_outsiders_away(app: FastAPI, world: World) ->
         url = re.sub(r"{\w+}", "1", path.replace("{project_id}", str(project)))
         for method in methods:
             body = BODIES.get((method, path))
+            url += "?format=csv" if path.endswith("/export") else ""
             response = world.client.request(method, url, json=body, headers=headers)
             assert response.status_code != 422, f"add a valid body to BODIES for {method} {path}"
             # The message matters: a missing case or token is also a 404.
@@ -281,7 +293,7 @@ def test_every_project_route_turns_outsiders_away(app: FastAPI, world: World) ->
             message = response.json()["error"]["message"]
             assert message == "Project not found.", (method, path, message)
             checked += 1
-    assert checked >= 28
+    assert checked >= 31
     assert world.audit() == []
 
 

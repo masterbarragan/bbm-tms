@@ -1,12 +1,17 @@
+import json
 from collections import Counter
-from collections.abc import Iterable, Mapping
-from typing import Any
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, NotRequired, TypedDict
 
 from sqlalchemy import (
     BigInteger,
     ColumnElement,
+    Integer,
+    TableValuedAlias,
     Text,
     and_,
+    any_,
     case,
     cast,
     column,
@@ -17,8 +22,8 @@ from sqlalchemy import (
     union_all,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, insert
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, insert
+from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 
 from tms.access import Principal, Role, check_again, lock_project, open_project, require_user
 from tms.actors import actor_names
@@ -145,7 +150,7 @@ def create_case(
 ) -> CaseOut:
     project = lock_project(session, principal, project_id, Role.QA_ENGINEER).project
     steps = _fill_in(data.steps, hold_shared_steps(session, principal, project_id, _shared(data)))
-    key = data.key or _next_key(session, project)
+    key = data.key or _next_keys(session, project, 1)[0]
     old = session.get(DeletedCaseKey, (project_id, key))
     case = TestCase(
         project_id=project_id,
@@ -177,41 +182,46 @@ def create_case(
         principal,
         case,
         "test_case.create",
-        title=case.title,
-        priority=case.priority,
-        kind=case.kind,
-        status=case.status,
-        **({"tags": data.tags} if data.tags else {}),
+        **_created(data),
     )
     return show_case(session, case)
 
 
-def _next_key(session: Session, project: Project) -> str:
-    """The next free TC number, passing over keys in use and keys of deleted cases.
+def _next_keys(
+    session: Session, project: Project, count: int, typed: Collection[str] = ()
+) -> list[str]:
+    """The next free TC numbers, passing over `typed` ones, keys in use and keys of deleted cases.
 
     Someone may have typed a high number and deleted that case. The counter does
     not have to jump there, because deleted keys are remembered one by one.
     """
-    while True:
+    keys: list[str] = []
+    size = max(100, 2 * count)
+    while len(keys) < count:
         first = project.last_case_number + 1
-        numbers = {f"TC-{number}": number for number in range(first, first + 100)}
+        numbers = {f"TC-{number}": number for number in range(first, first + size)}
+        candidates = any_(cast(list(numbers), ARRAY(Text)))
         used = set(
             session.scalars(
                 union_all(
                     select(TestCase.key_code).where(
-                        TestCase.project_id == project.id, TestCase.key_code.in_(numbers)
+                        TestCase.project_id == project.id, TestCase.key_code == candidates
                     ),
                     select(DeletedCaseKey.key_code).where(
                         DeletedCaseKey.project_id == project.id,
-                        DeletedCaseKey.key_code.in_(numbers),
+                        DeletedCaseKey.key_code == candidates,
                     ),
                 )
             )
         )
         for key, number in numbers.items():
+            if len(keys) == count:
+                break
             project.last_case_number = number
-            if key not in used:
-                return key
+            if key not in used and key not in typed:
+                keys.append(key)
+        size *= 2
+    return keys
 
 
 def update_case(
@@ -247,12 +257,6 @@ def update_case(
     if not changed:
         return show_case(session, case)
 
-    # The versions hold the full text, so the log only says what kind of change it was.
-    changes: dict[str, object] = {
-        name: {"from": before[name], "to": changed[name]}
-        for name in ("title", *DETAIL_FIELDS, "tags")
-        if name in changed
-    }
     for name in DETAIL_FIELDS:
         if name in changed:
             setattr(case, name, changed[name])
@@ -267,11 +271,28 @@ def update_case(
         ).items():
             setattr(case, name, text)
         _add_version(session, principal, case, after["preconditions"], after["steps"])
-        changes["version"] = {"from": current.version, "to": case.current_version}
-        changes["content"] = [name for name in CONTENT_FIELDS if name in changed]
     _touch(session, principal, case)
-    record_change(session, principal, case, "test_case.update", **changes)
+    log = change_log(before, changed, current.version)
+    record_change(session, principal, case, "test_case.update", **log)
     return show_case(session, case)
+
+
+def change_log(
+    before: Mapping[str, object], changed: Mapping[str, object], version: int
+) -> dict[str, object]:
+    """What the audit log says about a change. `changed` has the new values by field.
+
+    The versions hold the full text, so it only says what kind of change it was.
+    """
+    log: dict[str, object] = {
+        name: {"from": before[name], "to": changed[name]}
+        for name in ("title", *DETAIL_FIELDS, "tags")
+        if name in changed
+    }
+    if content := [name for name in CONTENT_FIELDS if name in changed]:
+        log["version"] = {"from": version, "to": version + 1}
+        log["content"] = content
+    return log
 
 
 def archive_case(session: Session, principal: Principal, project_id: int, key: str) -> CaseOut:
@@ -481,14 +502,47 @@ def add_versions(
     all in memory here. `bodies` has the `search_body` that goes with them, by case id.
 
     `update_case` does the same for one case. Whatever has to happen with every new
-    version belongs in both. The caller holds the cases and writes their audit rows.
+    version belongs in both, and here in `_new_versions`. The caller holds the cases and
+    writes their audit rows.
     """
-    # Any number of cases is one row each of a single statement.
-    new = (
-        func.unnest(cast(list(bodies), ARRAY(BigInteger)), cast(list(bodies.values()), ARRAY(Text)))
-        .table_valued(column("case_id", BigInteger), column("body", Text))
+    new = _as_table(case_id=(BigInteger, list(bodies)), body=(Text, list(bodies.values())))
+    _new_versions(
+        session,
+        principal,
+        project_id,
+        new,
+        title=TestCase.title,
+        preconditions=TestCaseVersion.preconditions,
+        steps=steps,
+        values={"search_body": new.c.body},
+    )
+
+
+def _as_table(**columns: tuple[Any, Sequence[object]]) -> TableValuedAlias:
+    """Lists of the same length as the columns of a table, so that any number of rows is one
+    statement. `place` counts the rows."""
+    return (
+        func.unnest(*(cast(values, ARRAY(kind)) for kind, values in columns.values()))
+        .table_valued(
+            *(column(name, kind) for name, (kind, _) in columns.items()), with_ordinality="place"
+        )
         .render_derived(name="new")
     )
+
+
+def _new_versions(
+    session: Session,
+    principal: Principal,
+    project_id: int,
+    new: TableValuedAlias,
+    *,
+    title: ColumnElement[str] | InstrumentedAttribute[str],
+    preconditions: ColumnElement[str] | InstrumentedAttribute[str],
+    steps: ColumnElement[StoredSteps],
+    values: Mapping[str, ColumnElement[Any]],
+) -> None:
+    """The next version of each case in `new`, which has their `case_id`. `values` are for
+    the cases themselves."""
     is_new = and_(TestCase.project_id == project_id, TestCase.id == new.c.case_id)
     session.execute(
         insert(TestCaseVersion).from_select(
@@ -505,8 +559,8 @@ def add_versions(
                 TestCase.project_id,
                 TestCase.id,
                 TestCase.current_version + 1,
-                TestCase.title,
-                TestCaseVersion.preconditions,
+                title,
+                preconditions,
                 steps,
                 literal(principal.actor_ref),
             )
@@ -523,16 +577,245 @@ def add_versions(
         .values(
             current_version=TestCase.current_version + 1,
             revision=TestCase.revision + 1,
-            search_body=new.c.body,
             # An approval was about the version before. A waiting case goes on waiting.
             review_status=case(
                 (TestCase.review_status == "approved", "none"), else_=TestCase.review_status
             ),
             updated_by_ref=principal.actor_ref,
             updated_at=func.now(),
+            **values,
         )
         .execution_options(synchronize_session=False)
     )
+
+
+class ManyChanged(TypedDict):
+    """The new values of a case, by field. Only fields that really change are there."""
+
+    title: NotRequired[str]
+    preconditions: NotRequired[str]
+    steps: NotRequired[StoredSteps]
+    priority: NotRequired[str]
+    kind: NotRequired[str]
+    status: NotRequired[str]
+    tags: NotRequired[list[str]]
+
+
+@dataclass(frozen=True)
+class CaseChange:
+    """One case for `update_many`."""
+
+    key: str
+    changed: ManyChanged
+    tags_before: list[str]
+    search: dict[str, str]
+    """The `search_columns` that change, by name."""
+    log: dict[str, object]
+    """The `change_log`."""
+
+
+def update_many(
+    session: Session, principal: Principal, project_id: int, changes: Mapping[int, CaseChange]
+) -> None:
+    """Change many cases, by id, with a fixed number of statements.
+
+    It follows the rules of `update_case`: a new version only for other content, one more
+    `revision` for any change, and an audit row for each. The caller holds the project and
+    the cases, and checked the changes.
+    """
+
+    def values(ids: Sequence[int], name: str) -> list[object]:
+        return [changes[case_id].changed.get(name) for case_id in ids]
+
+    def details(new: TableValuedAlias) -> dict[str, ColumnElement[Any]]:
+        return {name: func.coalesce(new.c[name], getattr(TestCase, name)) for name in DETAIL_FIELDS}
+
+    with_content = [i for i, change in changes.items() if "content" in change.log]
+    without = [i for i, change in changes.items() if "content" not in change.log]
+    if with_content:
+        steps = [changes[case_id].changed.get("steps") for case_id in with_content]
+        new = _as_table(
+            case_id=(BigInteger, with_content),
+            title=(Text, values(with_content, "title")),
+            preconditions=(Text, values(with_content, "preconditions")),
+            steps=(Text, [None if item is None else _json(item) for item in steps]),
+            search_title=(Text, [changes[i].search.get("search_title") for i in with_content]),
+            search_body=(Text, [changes[i].search.get("search_body") for i in with_content]),
+            **{name: (Text, values(with_content, name)) for name in DETAIL_FIELDS},
+        )
+        title = func.coalesce(new.c.title, TestCase.title)
+        _new_versions(
+            session,
+            principal,
+            project_id,
+            new,
+            title=title,
+            preconditions=func.coalesce(new.c.preconditions, TestCaseVersion.preconditions),
+            steps=func.coalesce(cast(new.c.steps, JSONB), TestCaseVersion.steps_json),
+            values={
+                "title": title,
+                "search_title": func.coalesce(new.c.search_title, TestCase.search_title),
+                "search_body": func.coalesce(new.c.search_body, TestCase.search_body),
+                **details(new),
+            },
+        )
+    if without:
+        new = _as_table(
+            case_id=(BigInteger, without),
+            **{name: (Text, values(without, name)) for name in DETAIL_FIELDS},
+        )
+        session.execute(
+            update(TestCase)
+            .where(TestCase.project_id == project_id, TestCase.id == new.c.case_id)
+            .values(
+                revision=TestCase.revision + 1,
+                updated_by_ref=principal.actor_ref,
+                updated_at=func.now(),
+                **details(new),
+            )
+            .execution_options(synchronize_session=False)
+        )
+    tags = {
+        case_id: (change.tags_before, change.changed["tags"])
+        for case_id, change in changes.items()
+        if "tags" in change.changed
+    }
+    if tags:
+        write_tags(session, principal, project_id, tags)
+    if changes:
+        audit.record_many(
+            session,
+            actor_ref=principal.actor_ref,
+            project_id=project_id,
+            action="test_case.update",
+            entity_type="test_case",
+            changes={i: {"key": change.key, **change.log} for i, change in changes.items()},
+        )
+
+
+def create_many(
+    session: Session,
+    principal: Principal,
+    project: Project,
+    cases: Sequence[CaseCreate],
+    log: Mapping[str, object],
+    avoid: Collection[str] = (),
+) -> None:
+    """Create many cases in this order, with a fixed number of statements.
+
+    It follows the rules of `create_case`. The caller holds the project and made sure that
+    their keys are free. Their steps are plain ones, without shared steps. `log` goes into
+    each audit row. No case gets a key of `avoid` as an automatic one.
+    """
+    if not cases:
+        return
+    typed = {*avoid, *(data.key for data in cases if data.key)}
+    free = iter(_next_keys(session, project, sum(not data.key for data in cases), typed))
+    by_key = {data.key or next(free): data for data in cases}
+    # Someone may still have a deleted case with one of these keys open.
+    revisions = {
+        key: last + 1
+        for key, last in session.execute(
+            select(DeletedCaseKey.key_code, DeletedCaseKey.last_revision).where(
+                DeletedCaseKey.project_id == project.id,
+                DeletedCaseKey.key_code == any_(cast(list(by_key), ARRAY(Text))),
+            )
+        )
+    }
+    steps = {
+        key: [step.model_dump() for step in data.steps if isinstance(step, Step)]
+        for key, data in by_key.items()
+    }
+    search = [
+        search_columns(data.title, data.preconditions, all_steps(steps[key]))
+        for key, data in by_key.items()
+    ]
+    new = _as_table(
+        key_code=(Text, list(by_key)),
+        title=(Text, [data.title for data in cases]),
+        priority=(Text, [data.priority for data in cases]),
+        kind=(Text, [data.kind for data in cases]),
+        status=(Text, [data.status for data in cases]),
+        revision=(Integer, [revisions.get(key, 1) for key in by_key]),
+        search_title=(Text, [item["search_title"] for item in search]),
+        search_body=(Text, [item["search_body"] for item in search]),
+    )
+    from_new = [found.name for found in new.c if found.name != "place"]
+    same = {
+        "project_id": literal(project.id),
+        "is_archived": literal(False),
+        "current_version": literal(1),
+        "created_by_ref": literal(principal.actor_ref),
+        "updated_by_ref": literal(principal.actor_ref),
+    }
+    made = session.execute(
+        insert(TestCase)
+        .from_select(
+            [*from_new, *same],
+            select(*(new.c[name] for name in from_new), *same.values()).order_by(new.c.place),
+        )
+        .returning(TestCase.key_code, TestCase.id)
+    ).all()
+    found = {key: case_id for key, case_id in made}
+    ids = [found[key] for key in by_key]
+    content = _as_table(
+        case_id=(BigInteger, ids),
+        title=(Text, [data.title for data in cases]),
+        preconditions=(Text, [data.preconditions for data in cases]),
+        steps=(Text, [_json(steps[key]) for key in by_key]),
+    )
+    session.execute(
+        insert(TestCaseVersion).from_select(
+            [
+                "project_id",
+                "test_case_id",
+                "version",
+                "title",
+                "preconditions",
+                "steps_json",
+                "created_by_ref",
+            ],
+            select(
+                literal(project.id),
+                content.c.case_id,
+                literal(1),
+                content.c.title,
+                content.c.preconditions,
+                cast(content.c.steps, JSONB),
+                literal(principal.actor_ref),
+            ),
+        )
+    )
+    empty: list[str] = []
+    tags = {
+        case_id: (empty, data.tags) for case_id, data in zip(ids, cases, strict=True) if data.tags
+    }
+    if tags:
+        write_tags(session, principal, project.id, tags)
+    audit.record_many(
+        session,
+        actor_ref=principal.actor_ref,
+        project_id=project.id,
+        action="test_case.create",
+        entity_type="test_case",
+        changes={
+            case_id: {"key": key, **_created(data), **log}
+            for case_id, (key, data) in zip(ids, by_key.items(), strict=True)
+        },
+    )
+
+
+def _created(data: CaseCreate) -> dict[str, object]:
+    """What the audit log says about a new case, besides its key."""
+    return {
+        "title": data.title,
+        **{name: getattr(data, name) for name in DETAIL_FIELDS},
+        **({"tags": data.tags} if data.tags else {}),
+    }
+
+
+def _json(steps: StoredSteps) -> str:
+    return json.dumps(steps, ensure_ascii=False)
 
 
 def _touch(session: Session, principal: Principal, case: TestCase) -> None:

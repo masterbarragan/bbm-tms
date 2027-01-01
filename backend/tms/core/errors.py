@@ -71,6 +71,33 @@ class Invalid(AppError):
     code = "validation_error"
 
 
+class PayloadTooLarge(AppError):
+    status = 413
+    code = "payload_too_large"
+
+
+class RequestTimeout(AppError):
+    status = 408
+    code = "request_timeout"
+
+
+class Busy(AppError):
+    status = 503
+    code = "busy"
+
+
+class PreviewOutdated(Conflict):
+    """The import would do something else than its preview said."""
+
+    code = "preview_outdated"
+
+
+class IdempotencyKeyReused(Conflict):
+    """The key belongs to another request."""
+
+    code = "idempotency_key_reused"
+
+
 class TooManyRequests(AppError):
     status = 429
     code = "too_many_requests"
@@ -89,6 +116,10 @@ HTTP_CODES = {
 }
 
 
+MAX_DETAILS = 100
+"""A request can have thousands of mistakes. Nobody reads them all."""
+
+
 def error_response(
     status: int,
     code: str,
@@ -102,11 +133,25 @@ def error_response(
     return JSONResponse(body, status_code=status, headers=headers)
 
 
+def app_error_response(exc: AppError) -> JSONResponse:
+    details = [{"field": exc.field, "message": exc.message}] if exc.field else None
+    return error_response(exc.status, exc.code, exc.message, details)
+
+
+def database_error_response(exc: OperationalError) -> JSONResponse:
+    logger.error("Database unavailable: %s", exc.orig)
+    return error_response(
+        503,
+        "database_unavailable",
+        "The database is not answering. Try again in a moment.",
+        headers={"Retry-After": "5"},
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError) -> JSONResponse:
-        details = [{"field": exc.field, "message": exc.message}] if exc.field else None
-        return error_response(exc.status, exc.code, exc.message, details)
+        return app_error_response(exc)
 
     @app.exception_handler(HTTPException)
     async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
@@ -119,10 +164,10 @@ def install_error_handlers(app: FastAPI) -> None:
         # The rejected input is left out on purpose: it can be a password.
         details = [
             {
-                "field": ".".join(str(part) for part in error["loc"][1:]),
+                "field": ".".join(str(part)[:100] for part in error["loc"][1:]),
                 "message": error["msg"].removeprefix("Value error, "),
             }
-            for error in exc.errors()
+            for error in exc.errors()[:MAX_DETAILS]
         ]
         return error_response(422, "validation_error", "Some fields are not valid.", details)
 
@@ -132,13 +177,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(OperationalError)
     async def database_error(_: Request, exc: OperationalError) -> JSONResponse:
-        logger.error("Database unavailable: %s", exc.orig)
-        return error_response(
-            503,
-            "database_unavailable",
-            "The database is not answering. Try again in a moment.",
-            headers={"Retry-After": "5"},
-        )
+        return database_error_response(exc)
 
 
 class UnhandledErrorMiddleware:

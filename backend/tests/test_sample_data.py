@@ -66,7 +66,7 @@ def sample_keys(world: World, name: str, slug: str) -> tuple[list[str], list[str
 def test_the_sample_projects_have_cases_with_history(world: World) -> None:
     seed(world)
     web, archived = sample_keys(world, "mia", "web-shop")
-    assert (len(web), len(archived)) == (21, 1)
+    assert (len(web), len(archived)) == (22, 1)
     assert "SHOP-T101" in web
     assert sample_keys(world, "mia", "mobile-app") == (["TC-3", "TC-2", "TC-1"], [])
     assert "TC-1" in web
@@ -74,7 +74,7 @@ def test_the_sample_projects_have_cases_with_history(world: World) -> None:
         versions = session.execute(
             text("SELECT current_version, count(*) FROM test_cases GROUP BY 1 ORDER BY 1")
         ).all()
-    assert [tuple(row) for row in versions] == [(1, 21), (2, 3), (3, 1)]
+    assert [tuple(row) for row in versions] == [(1, 22), (2, 3), (3, 1)]
 
 
 def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) -> None:
@@ -89,8 +89,8 @@ def test_sample_projects_without_cases_get_them_whoever_is_left(world: World) ->
         mia = "(SELECT id FROM users WHERE email = 'mia@example.com')"
         session.execute(text(f"DELETE FROM project_members WHERE user_id = {leo}"))
         session.execute(text(f"UPDATE project_members SET role = 'viewer' WHERE user_id = {mia}"))
-    assert seed(world) == ["22 test cases in Web shop", "3 test cases in Mobile app"]
-    assert len(sample_keys(world, "mia", "web-shop")[0]) == 21
+    assert seed(world) == ["23 test cases in Web shop", "3 test cases in Mobile app"]
+    assert len(sample_keys(world, "mia", "web-shop")[0]) == 22
     assert seed(world) == []
 
 

@@ -46,9 +46,15 @@ export const removeDraft = (userId: number, place: string) =>
 
 /**
  * Keeps `draft` if the session expires while this is on the page. Null means
- * that nothing is unsaved, so text kept earlier is removed too.
+ * that nothing is unsaved, so text kept earlier is removed too. A `smaller` one is kept
+ * when `draft` does not fit, so that the page can say what is missing.
  */
-export function useKeepDraft(userId: number, place: string, draft: unknown) {
+export function useKeepDraft(
+  userId: number,
+  place: string,
+  draft: unknown,
+  smaller: unknown = null,
+) {
   useEffect(() => {
     if (draft === null) {
       removeDraft(userId, place);
@@ -61,7 +67,14 @@ export function useKeepDraft(userId: number, place: string, draft: unknown) {
         keptText = true;
       } catch {
         // The storage is full. There is nowhere else to keep it.
+        removeDraft(userId, place);
+        if (smaller === null) return;
+        try {
+          sessionStorage.setItem(storageKey(userId, place), JSON.stringify(smaller));
+        } catch {
+          // Not even this fits.
+        }
       }
     });
-  }, [userId, place, draft]);
+  }, [userId, place, draft, smaller]);
 }

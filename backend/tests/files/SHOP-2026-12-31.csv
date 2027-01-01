@@ -1,0 +1,11 @@
+v2.id,title,description,preconditions,postconditions,tags,priority,severity,type,behavior,automation,status,is_flaky,layer,steps_type,steps_actions,steps_result,steps_data,milestone,suite_id,suite_parent_id,suite,suite_without_cases,parameters,is_muted,not_named_in_the_spec
+,,,,,,,,,,,,,,,,,,,1,,ui,1
+,,,,,,,,,,,,,,,,,,,2,1,test_cart.py,1
+1,Añadir un artículo al carrito,"Checks ""article 1"" in the cart / basket","The shop is open.
+A customer is signed in.",Empty the cart.,,medium,major,functional,positive,is-not-automated,actual,no,e2e,classic,"1. ""Open `\/cart` and press \""Pay\"".""
+2. ""Enter the card number.""","1. ""The form asks for the contraseña""
+2. ""The order is confirmed""","1. """"
+2. ""4242 4242 4242 4242""",,2,1,test_cart.py,,,no,
+2,Empty the cart,"Checks ""article 2"" in the cart / basket",None,Empty the cart.,,low,major,functional,positive,is-not-automated,actual,yes,e2e,classic,"1. ""Open `\/cart`""","1. ""The cart is shown""","1. """"",,2,1,test_cart.py,,,no,
+,,,,,,,,,,,,,,,,,,,3,,api,1
+3,Ask for a price list,None,None,None,"smoke, cart",high,major,functional,positive,is-not-automated,actual,no,e2e,classic,"1. ""Open `\/cart`""","1. ""The cart is shown""","1. """"",,3,,api,,,no,

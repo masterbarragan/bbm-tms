@@ -228,6 +228,11 @@ export function useUpdateCases() {
       );
       reloadAll();
     },
+    /** After an import. Any of them may have changed. */
+    imported() {
+      forgetLists();
+      void queryClient.invalidateQueries({ queryKey: projectKey(project) });
+    },
     /** When what is on screen may be out of date. */
     reloadAll,
     /** For a case that is new, archived or restored. */

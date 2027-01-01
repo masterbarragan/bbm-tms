@@ -9,6 +9,7 @@ import { formatDateTime } from "../../lib/formats";
 import { useProject } from "../../lib/projects";
 import { hasRole } from "../../lib/roles";
 import { useBusy } from "../../lib/useBusy";
+import { ExportButton } from "../case-transfer/ExportButton";
 import { TagList } from "../tags/TagList";
 import {
   KIND_LABELS,
@@ -58,10 +59,20 @@ export function CasesPage() {
     ).values(),
   ];
   const total = list.data?.pages.at(-1)?.total ?? 0;
-  const newCase = mayWrite && (
-    <Link className="button primary" to="new">
-      New case
-    </Link>
+  const actions = (
+    <div className="page-actions">
+      {hasRole(project.role, "qa_lead") && (
+        <Link className="button" to="import">
+          Import
+        </Link>
+      )}
+      <ExportButton filters={filters} total={list.data && !isUpdating ? total : undefined} />
+      {mayWrite && (
+        <Link className="button primary" to="new">
+          New case
+        </Link>
+      )}
+    </div>
   );
 
   /** The selection belongs to the filters it was made with, and only counts rows on screen. */
@@ -99,7 +110,7 @@ export function CasesPage() {
   }
 
   return (
-    <Page title="Test cases" actions={newCase}>
+    <Page title="Test cases" actions={actions}>
       <nav className="tabs" aria-label="Which test cases">
         <Link to={inTab(false)} aria-current={archived ? undefined : "page"}>
           Current

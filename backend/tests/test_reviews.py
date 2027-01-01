@@ -368,7 +368,8 @@ def test_everyone_edits_and_reviews_at_once(shop: Shop) -> None:
     works = [edit_case, edit_shared, tag, submit_it, approve, approve]
     with ThreadPoolExecutor(6) as pool:
         done = [future.result(120) for future in [pool.submit(run, work) for work in works]]
-    assert all(done)
+    # The two who approve compete for the same few, so one of them may get none.
+    assert all([*done[:4], sum(done[4:])]), done
     with shop.world.database.transaction() as session:
         # What is approved now is the last thing that happened to the case.
         wrong = session.scalar(

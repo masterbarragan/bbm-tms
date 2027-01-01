@@ -235,7 +235,7 @@ SearchCursor = Annotated[
 ]
 
 
-class CaseSearch(BaseModel):
+class CaseFilters(BaseModel):
     """Several values of one field mean any of them. Different fields narrow each other."""
 
     model_config = ConfigDict(extra="forbid")
@@ -248,6 +248,9 @@ class CaseSearch(BaseModel):
     status: list[Status] = []
     archived: bool = False
     sort: SearchSort = None
+
+
+class CaseSearch(CaseFilters):
     limit: Annotated[int, Field(ge=1, le=100)] = 50
     cursor: SearchCursor = None
 

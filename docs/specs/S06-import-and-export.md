@@ -24,7 +24,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **AC7 Once only.** Sending the same request twice with the same `Idempotency-Key`, also at the same moment, imports once, and both get the same result. The same key with other content gives `409`.
 - **AC8 Keys.** A case whose key exists is updated, and gets a new version only if its title, preconditions or steps differ. An unknown key creates a case with that key. No key creates a case with an automatic one, and the preview warns that importing the file again would create it again. With the prefix `SHOP-`, the plain id `12` becomes `SHOP-12`.
 - **AC9 Fields left out.** A field without a column keeps its value in cases that exist. An empty cell in a mapped column clears the value, or gives the default for priority, kind and status.
-- **AC10 Too big.** A file over 5 MB gives `413`, and the wizard says so before sending it. A file just under 5 MB with many quotes and line breaks is accepted. A file with more than 5,000 cases gives `422`.
+- **AC10 Too big.** A file over 5 MB gives `413`, and the wizard says so before sending it. A file just under 5 MB with many quotes and line breaks is accepted. A file with more than 5,000 cases or 50,000 steps gives `422`.
 - **AC11 Real files.** Files in UTF-8 with or without a byte order mark, and in Windows-1252, separated by commas, semicolons or tabs, show accents such as "contraseña" correctly in the preview.
 
 ### Export
@@ -57,7 +57,7 @@ The examples use "Web shop" with Leo (QA lead), Mia (QA engineer) and Sam (viewe
 - **Writing many cases:** the import holds the project lock until it is done, so other changes to cases and tags in that project wait. Saving case by case, as the editor does, takes several statements for each and would make them wait too long. The import therefore writes in bulk, as editing a shared step does, and follows the same rules for versions, approvals, search text and `revision`.
 - **Keys of deleted cases** can be used again, as when typing one. Automatic keys still pass them over.
 - **Shared steps:** the file holds the full text. If it equals the case's current steps, the link stays. If not, the steps are replaced by normal ones, and the preview warns that the case loses its link.
-- **Leaving out the leading `'`:** export adds a `'` before a risky cell. Import removes it only from files with the exact headers of a TMS export.
+- **The protecting `'`:** export adds a `'` wherever a spreadsheet program could start a cell with a risky sign. That is the start of a text, and the place after each comma, semicolon, tab or line break inside it, because the program may separate with another sign than the file. Import removes exactly one `'` from each of these places, and only in files with the exact headers of a TMS export. The sample file has the same headers with capitals, because people fill it in by hand and nothing may be removed from it.
 
 ## Qase layout
 
@@ -99,7 +99,7 @@ Under `/api/v1/projects/{project_id}/test-cases`.
 |---|---|---|
 | `POST /import/preview` | qa_lead | `200` columns, suggested or used mapping, unknown values, counts, outcome by case, warnings, `preview_hash` |
 | `POST /import` with `Idempotency-Key` | qa_lead | `200` counts and the skipped rows |
-| `GET /export?format=csv` or `json`, and the S03 search parameters without paging | viewer | `200` file to download |
+| `GET /export?format=csv` or `json`, `separator=comma` (default) or `semicolon` for CSV, and the S03 search parameters without paging | viewer | `200` file to download |
 
 Both import requests send:
 
@@ -126,11 +126,11 @@ A preview may leave out `mapping`. `POST /import` also needs the `preview_hash`,
 | `409` | `idempotency_key_reused` | The same key was used for another request |
 | `409` | `conflict` | There are errors and `skip_errors` is false |
 | `413` | `payload_too_large` | Over 5 MB |
-| `422` | `validation_error` | Not readable as CSV or JSON, too many cases, no title column, or no `Idempotency-Key` |
+| `422` | `validation_error` | Not readable as CSV or JSON, too many cases or steps, no title column, or no `Idempotency-Key` |
 
 Export formats:
 
-- **CSV:** UTF-8 with a byte order mark, one row per step, with the columns `key`, `title`, `preconditions`, `priority`, `kind`, `status`, `tags`, `step`, `action`, `data`, `expected`. Case fields are only in the first row of each case, and the key is in every row.
+- **CSV:** UTF-8 with a byte order mark, separated by commas or semicolons, one row per step, with the columns `key`, `title`, `preconditions`, `priority`, `kind`, `status`, `tags`, `step`, `action`, `data`, `expected`. Case fields are only in the first row of each case, and the key is in every row.
 - **JSON:** `{"format": "bbm-tms-cases", "version": 1, "cases": [...]}`.
 
 There are no MCP tools for import and export. The guide lists none.
@@ -140,7 +140,7 @@ There are no MCP tools for import and export. The guide lists none.
 | Screen | Address | What it shows |
 |---|---|---|
 | Import wizard | `cases/import` | Four steps: choose a file, map columns and values, preview, result. Going back keeps the choices. |
-| Cases list | `cases` | "Import" for leads and admins, and "Export" with CSV or JSON for the current filters |
+| Cases list | `cases` | "Import" for leads and admins, and "Export" with CSV or JSON for the current filters. For CSV and for the sample file you choose what your spreadsheet program separates columns with. The language of the browser decides what is chosen at first. |
 
 | Part | Empty | Loading | Error |
 |---|---|---|---|
@@ -185,3 +185,21 @@ The user, on 2026-12-31:
 5. Description and postconditions are joined with the preconditions, each part under its own heading.
 6. Qase suites become tags with their path, with a tick to turn it off.
 7. Severity, type, behavior and layer are not imported unless chosen in the wizard, where each can become a tag.
+
+On 2027-01-01, during the build:
+
+8. Suite paths that cannot be a tag are shortened instead of being an error. The end of the path is kept, such as `suite: …/saved card`, and commas are replaced. The preview shows each change, and two different suites never get the same tag.
+
+## Feedback
+
+**2027-01-01, the user, after the code review and `docs/uat/runs/S06-run-03.md`:** "Fix them"
+
+It answers the suggestion to fix these three before acceptance. The first two are bugs, the third is a new limit:
+
+1. **P6.** On a computer where the spreadsheet program separates cells with `;`, such as Windows in Spanish (Colombia), the exported CSV and the sample file open in one column. They must open with one column for each field, with accents and line breaks intact. A file edited and saved there must come back in correctly.
+2. **P7.** In the same situation, text inside a cell, such as `Result;=SUM(40+2)`, runs as a formula. AC14 then holds for every CSV the TMS offers, whether the spreadsheet program separates with commas or with semicolons. AC13 still holds.
+3. **Memory.** A file of 1.4 MB with 5,000 cases of 100 steps used more than 600 MB, and the host has 512 MB. A file with more than 50,000 steps in total gives `422`, and the wizard says the limit and the number found. AC17 and the real Qase file stay far below it.
+
+After `docs/uat/runs/S06-run-04.md`, the field for the separator (P10) and the field for the file (P8) were made to fit a window of 375 px. This was measured in the browser, and case 23 was not run again.
+
+The other findings are in `docs/specs/pending-fixes.md`.

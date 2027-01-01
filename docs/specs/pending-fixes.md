@@ -33,6 +33,81 @@ Small problems that acceptance tests found in finished features and that were le
 | F16 | S05 | On a phone, part of the version history is outside the window | S05 run 02, P6 | open |
 | F17 | S02 | Enter twice on "Archive" archives the test case and restores it | S05 run 02 | open |
 | F18 | S04 | A speed test can fail when the disk is slow | Checks of S05 | open |
+| F19 | S06 | The message after losing the QA lead role uses an internal name and offers a useless "Try again" | S06 run 01, P4 | open |
+| F20 | S06 | A file without keys that repeats the title on each row gives one test case for each step, without a hint | S06 run 01, P5 | open |
+| F21 | S06 | On a phone with a Spanish browser, the page to choose a file is too wide | S06 run 03, P8 | done, 2027-01-01 |
+| F22 | S06 | After an expired session, a refused import "may have worked" | S06 run 03, P9 | open |
+| F23 | S06 | Two Qase suites with the same path get the same tag, without a word | Code review of S06 | open |
+| F24 | S06 | After 50 unknown values, the import offers no more of them | Code review of S06 | open |
+| F25 | S06 | Some lists with numbers become one step, without a hint | Code review of S06 | open |
+| F26 | S06 | An export can be too big to import again, and nothing says so | Code review of S06 | open |
+| F27 | S05 | A test with two approvers at once sometimes fails | Checks of S06 | done, 2027-01-01 |
+| F28 | S06 | The choice of commas or semicolons is forgotten | S06 run 04, P11 | open |
+| F29 | S06 | A row added by hand to an export can lose a `'`, without a word | S06 run 04, P12 | open |
+
+## Import and export (S06)
+
+The code review found F23 to F26 by running or reading the code. No acceptance test has them yet.
+
+### F19 Say in plain words that the role is missing
+
+- **Problem:** Leo has a preview open while an admin makes him a viewer. When he imports, he reads "This needs the qa_lead role in the project." next to "Try again", which cannot help.
+- **Suggested fix:** use the name of the role that the screens use, and leave out "Try again". The same for every page, because S04 has the same words.
+- **AC19:** in the situation above, Leo reads that only a QA lead or an admin can import, and there is no "Try again".
+
+### F20 Notice test cases with the same title
+
+- **Problem:** a file without keys has the title on every step row. Each row becomes a test case with one step. This follows the rules of the spec, but a team could import hundreds of them without noticing.
+- **Suggested fix:** a hint in the preview, such as "40 new cases have the same title as the one above. Add a key to join their steps."
+- **AC20:** a file with two rows, the same title and no key shows the hint with the right number. A file with different titles shows none.
+
+### F21 Fit the page to choose a file on a phone
+
+- **Problem:** at 375 px with a browser in Spanish, the file field makes the page 398 px wide, so it moves sideways.
+- **Suggested fix:** let the field shrink with the page.
+- **AC21:** at 375 px no step of the import moves sideways, with a browser in English and in Spanish.
+
+### F22 Do not doubt an import that was refused
+
+- **Problem:** the session expires while a preview is open. Leo presses "Import", signs in again and presses "Preview". He reads "The last import got no answer and may have worked", although the server refused it.
+- **Suggested fix:** show this message only when no answer came. A refusal is an answer.
+- **AC22:** in the situation above there is no such message. After a lost connection it is still there.
+
+### F23 Name suites that share a tag
+
+- **Problem:** a suite named `ui/cart` at the top and a suite `cart` inside `ui` have the same path, so both become `suite: ui/cart`. The same happens with two suites of the same name in the same place. Answer 8 in the spec of S06 says that two different suites never get the same tag. The Qase export of the user has no such suites.
+- **Suggested fix:** say it in the preview, in the table of suites with a changed tag.
+- **AC23:** in both situations the preview names the suites that share a tag, or gives them different tags, as the user decides.
+
+### F24 Offer all unknown values
+
+- **Problem:** the import lists at most 50 unknown values, and values that already have a meaning count too. With 60 different priorities, the last 10 can never be given a meaning, and their test cases stay errors.
+- **Suggested fix:** list the values without a meaning first.
+- **AC24:** a file with 60 unknown priorities can be imported completely after giving each a meaning.
+
+### F25 Notice numbered steps that were not split
+
+- **Problem:** a cell such as `1.Open` and `2.Pay` on two lines, or with a space or a word such as "Steps:" in front of the numbers, becomes one step. Only the number of steps in the preview shows it.
+- **Suggested fix:** split when only spaces are different, and otherwise show a hint at the test case.
+- **AC25:** numbered lines with spaces in front are split. Any other cell with two or more numbered lines that stays one step has a hint in the preview.
+
+### F26 Say when an export cannot be imported again
+
+- **Problem:** an export has no limit, but an import takes at most 5 MB, 5,000 test cases and 50,000 steps. The dialog says that both files can be imported again. This does not matter with the planned 300 to 2,000 test cases.
+- **Suggested fix:** say it in the dialog when the file is over a limit, and suggest exporting parts of the list with filters.
+- **AC26:** an export over a limit says so after the download. A smaller one does not.
+
+### F28 Remember what separates the columns
+
+- **Problem:** whoever needs the other separator than the browser language suggests, such as somebody in Colombia with a browser in English, has to choose it again for each export.
+- **Suggested fix:** remember the choice in the browser, for the export and the sample file.
+- **AC28:** after choosing and downloading, the same choice is there when the dialog is opened again, and after a reload.
+
+### F29 Say when a protecting sign is removed from text written by hand
+
+- **Problem:** the import takes the protecting `'` out of a TMS export. A row that somebody added to that file by hand can have such a sign as part of its text: `'+' is a sign` becomes `+' is a sign`. This follows the rules of the spec, and the sample file is not affected.
+- **Suggested fix:** explain the signs next to the export and in the preview of an export.
+- **AC29:** in the export dialog, and in the preview of a file that was exported here, one sentence says what the added `'` is and that the import removes it.
 
 ## Case reviews (S05)
 
@@ -59,6 +134,12 @@ Small problems that acceptance tests found in finished features and that were le
 - **Problem:** at 375 px the version history on the page of a test case is 704 px wide. "Approved" and "Compare with version" are out of sight until the table is swiped.
 - **Suggested fix:** show each row as a block with its column names, as the review queue does.
 - **AC16:** at 375 px every value and link of the version history can be read and used without scrolling sideways. It is still a table for a screen reader.
+
+### F27 A test of approving at the same moment that does not depend on luck
+
+- **Problem:** `test_everyone_edits_and_reviews_at_once` expects that each of two approvers approves something. They compete for a few submissions, so now and then one gets none. It failed once in the checks of S06, and a copy of its workload did the same on `main`. No approval was wrong.
+- **Suggested fix:** count what both approvers did together.
+- **AC27:** the test still fails when an approval lands on a version that nobody read. It passes 50 times in a row, also while other tests run.
 
 ## Shared steps (S04)
 
@@ -166,7 +247,8 @@ Small problems that acceptance tests found in finished features and that were le
 
 1. **F4: refuse the first save, or only tell it afterwards?** Suggested: refuse, because the spec of S04 promises that the number is shown before saving. It is the only fix that also changes the server.
 2. **F8: "Undo" after removing, or a question before it?** Suggested: "Undo".
+3. **F23: may two Qase suites with the same path share a tag?** Suggested: yes, if the preview says so, because they read the same in Qase too.
 
 ## Answers
 
-- **When should these be fixed?** The user, on 2026-12-31: "After S04 is accepted". All together in one round, on a branch of its own. The points of S04 do not hold up accepting it. F10 to F12 were added after this answer. Later that day the user put the round off with "Not now". F13 to F18 were added when S05 was accepted.
+- **When should these be fixed?** The user, on 2026-12-31: "After S04 is accepted". All together in one round, on a branch of its own. The points of S04 do not hold up accepting it. F10 to F12 were added after this answer. Later that day the user put the round off with "Not now". F13 to F18 were added when S05 was accepted. F19 to F29 were added on 2027-01-01, before S06 was accepted.

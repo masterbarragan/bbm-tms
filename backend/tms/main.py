@@ -6,11 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from tms.core.body_limit import BodyLimitMiddleware
+from tms.core.body_limit import BodyLimitMiddleware, LargeBodies
 from tms.core.config import Settings, get_settings
 from tms.core.db import Database
 from tms.core.errors import UnhandledErrorMiddleware, install_error_handlers
 from tms.core.registry import feature_modules, import_models
+from tms.features.case_transfer.routes import who_may_import
+from tms.features.case_transfer.schemas import IMPORT_PATHS
 from tms.mcp_server import McpEndpoint, create_mcp_server
 
 
@@ -38,8 +40,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_error_handlers(app)
 
     # The last one added is the outermost.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=settings.max_body_bytes,
+        large=LargeBodies(
+            path=IMPORT_PATHS,
+            # JSON writes quotes and line breaks with an extra character.
+            max_bytes=2 * settings.max_import_bytes,
+            admit=who_may_import(database, settings),
+        ),
+    )
     app.add_middleware(UnhandledErrorMiddleware)
-    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     app.add_middleware(
         CORSMiddleware,

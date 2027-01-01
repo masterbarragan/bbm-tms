@@ -1,15 +1,22 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "../lib/api";
 
-/** Nothing at first, then why it takes so long: free hosting sleeps when idle. */
-export function SlowHint() {
+/**
+ * Nothing at first, then why it takes so long: free hosting sleeps when idle. Something that
+ * can be slow for another reason says so in `children`.
+ */
+export function SlowHint({ children }: { children?: ReactNode }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(timer);
   }, []);
   if (!slow) return null;
-  return <p className="muted">The server sleeps when nobody uses it. Waking it can take a minute.</p>;
+  return (
+    <p className="muted">
+      {children ?? "The server sleeps when nobody uses it. Waking it can take a minute."}
+    </p>
+  );
 }
 
 export function Loading({ label = "Loading" }: { label?: string }) {
